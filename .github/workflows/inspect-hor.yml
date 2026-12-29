@@ -30,7 +30,7 @@ jobs:
           $files = Get-ChildItem $item -Recurse -File
           Write-Host "Workshop file count: $($files.Count)"
           $files | ForEach-Object { Write-Host $_.FullName }
-          $dll = $files | Where-Object { $_.Name -eq 'HeartsOfRimWorld.dll' } | Select-Object -First 1
+          $dll = $files | Where-Object { $_.Name -eq 'HeartsOfRimWorld.dll' -and $_.FullName -match '[\\/]1\.7[\\/]' } | Select-Object -First 1
           if (-not $dll) { throw "HeartsOfRimWorld.dll not found in downloaded item. See listed files." }
           "HOR_DLL=$($dll.FullName)" | Out-File $env:GITHUB_ENV -Append
       - name: Install ILSpy command line
