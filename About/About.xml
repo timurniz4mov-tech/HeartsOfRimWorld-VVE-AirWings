@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <name>Hearts of RimWorld - VVE Air Wings</name>
+  <author>Timur / compatibility add-on</author>
+  <packageId>timurniz4mov.heartsofrimworld.vveairwings</packageId>
+  <modVersion>1.0.0</modVersion>
+  <supportedVersions><li>1.7</li></supportedVersions>
+  <description>Adds five VVE aircraft to Hearts of RimWorld strategic air wings: Warbird, Smuggler, Mosquito, Louie and Cherokee. The add-on uses the strategic air-wing system of Hearts of RimWorld. Requires Hearts of RimWorld, Vanilla Vehicles Expanded, Vanilla Vehicles Expanded - Tier 3, Vehicle Framework and Harmony.</description>
+  <modDependencies>
+    <li><packageId>shengchipangxieyaotuke.heartsofrimworld</packageId><displayName>Hearts of RimWorld - Grand Strategy Overhaul</displayName></li>
+    <li><packageId>OskarPotocki.VanillaVehiclesExpanded</packageId><displayName>Vanilla Vehicles Expanded</displayName></li>
+    <li><packageId>OskarPotocki.VanillaVehiclesExpandedTier3</packageId><displayName>Vanilla Vehicles Expanded - Tier 3</displayName></li>
+    <li><packageId>SmashPhil.VehicleFramework</packageId><displayName>Vehicle Framework</displayName></li>
+    <li><packageId>brrainz.harmony</packageId><displayName>Harmony</displayName></li>
+  </modDependencies>
+  <loadAfter>
+    <li>brrainz.harmony</li><li>SmashPhil.VehicleFramework</li>
+    <li>OskarPotocki.VanillaVehiclesExpanded</li><li>OskarPotocki.VanillaVehiclesExpandedTier3</li>
+    <li>shengchipangxieyaotuke.heartsofrimworld</li>
+  </loadAfter>
+</ModMetaData>
