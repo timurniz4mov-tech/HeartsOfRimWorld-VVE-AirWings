@@ -20,10 +20,17 @@ jobs:
         shell: pwsh
         run: |
           $steam = Join-Path $env:RUNNER_TEMP 'steamcmd/steamcmd.exe'
-          & $steam +force_install_dir "$env:RUNNER_TEMP/steam" +login anonymous +workshop_download_item 294100 3833698946 validate +quit
-          # SteamCMD may return 7 after its self-update although the Workshop item downloaded successfully. Verify the expected DLL below instead.
-          $dll = Get-ChildItem "$env:RUNNER_TEMP/steam" -Recurse -Filter HeartsOfRimWorld.dll | Where-Object { $_.FullName -match '1.7' } | Select-Object -First 1
-          if (-not $dll) { throw "HeartsOfRimWorld.dll 1.7 not found in Workshop download" }
+          $installDir = Join-Path $env:RUNNER_TEMP 'steam'
+          New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+          $args = @('+force_install_dir', $installDir, '+login', 'anonymous', '+workshop_download_item', '294100', '3833698946', 'validate', '+quit')
+          $proc = Start-Process -FilePath $steam -ArgumentList $args -Wait -PassThru -NoNewWindow
+          Write-Host "SteamCMD exit code: $($proc.ExitCode)"
+          $item = Join-Path $installDir 'steamapps/workshop/content/294100/3833698946'
+          if (-not (Test-Path $item)) { throw "Workshop download folder missing: $item" }
+          Write-Host "Downloaded Workshop files:"
+          Get-ChildItem $item -Recurse -File | Select-Object -First 50 | ForEach-Object { Write-Host $_.FullName }
+          $dll = Get-ChildItem $item -Recurse -File -Filter HeartsOfRimWorld.dll | Where-Object { $_.FullName -match '[\\/]1\.7[\\/]' } | Select-Object -First 1
+          if (-not $dll) { throw "HeartsOfRimWorld.dll under a 1.7 folder not found" }
           "HOR_DLL=$($dll.FullName)" | Out-File $env:GITHUB_ENV -Append
       - name: Install ILSpy command line
         run: dotnet tool install ilspycmd --tool-path "$env:RUNNER_TEMP/tools"
@@ -31,7 +38,7 @@ jobs:
         shell: pwsh
         run: |
           & "$env:RUNNER_TEMP/tools/ilspycmd.exe" -p -o "$env:RUNNER_TEMP/decompiled" "$env:HOR_DLL"
-          if ($LASTEXITCODE -ne 0) { throw "ILSpy failed" }
+          if ($LASTEXITCODE -ne 0) { throw "ILSpy failed with exit code $LASTEXITCODE" }
           $out = "$env:RUNNER_TEMP/relevant"
           New-Item -ItemType Directory -Force $out | Out-Null
           Get-ChildItem "$env:RUNNER_TEMP/decompiled" -Recurse -Filter *.cs |
