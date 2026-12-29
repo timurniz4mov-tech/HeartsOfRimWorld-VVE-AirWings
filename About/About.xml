@@ -3,9 +3,9 @@
   <name>Hearts of RimWorld - VVE Air Wings</name>
   <author>Timur</author>
   <packageId>timurniz4mov.heartsofrimworld.vveairwings</packageId>
-  <modVersion>1.1.0</modVersion>
+  <modVersion>1.2.0</modVersion>
   <supportedVersions><li>1.7</li></supportedVersions>
-  <description>Replaces the three default Hearts of RimWorld production aircraft with five separate VVE aircraft and adds a horizontally scrollable aircraft chooser to the Aviation tab and each airfield. Requires Hearts of RimWorld, Harmony, Vehicle Framework, Vanilla Vehicles Expanded and VVE Tier 3.</description>
+  <description>Integrates Warbird, Smuggler, Mosquito, Louie and Cherokee from Vanilla Vehicles Expanded into Hearts of RimWorld strategic air wings. They are produced as regular VVE vehicles in Production > Vehicles. The original F-45, A-20 and B-6 aviation roles remain unchanged.</description>
   <modDependencies>
     <li><packageId>brrainz.harmony</packageId><displayName>Harmony</displayName></li>
     <li><packageId>SmashPhil.VehicleFramework</packageId><displayName>Vehicle Framework</displayName></li>
