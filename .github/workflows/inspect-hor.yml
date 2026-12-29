@@ -1,0 +1,47 @@
+name: Inspect Hearts of RimWorld internals
+on:
+  push:
+    paths:
+      - ".github/workflows/inspect-hor.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download SteamCMD
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip' -OutFile "$env:RUNNER_TEMP/steamcmd.zip"
+          Expand-Archive "$env:RUNNER_TEMP/steamcmd.zip" "$env:RUNNER_TEMP/steamcmd" -Force
+      - name: Download Hearts of RimWorld 1.7 from Workshop
+        shell: pwsh
+        run: |
+          $steam = Join-Path $env:RUNNER_TEMP 'steamcmd/steamcmd.exe'
+          & $steam +force_install_dir "$env:RUNNER_TEMP/steam" +login anonymous +workshop_download_item 294100 3833698946 validate +quit
+          if ($LASTEXITCODE -ne 0) { throw "SteamCMD failed with exit code $LASTEXITCODE" }
+          $dll = Get-ChildItem "$env:RUNNER_TEMP/steam" -Recurse -Filter HeartsOfRimWorld.dll | Where-Object { $_.FullName -match '1.7' } | Select-Object -First 1
+          if (-not $dll) { throw "HeartsOfRimWorld.dll 1.7 not found in Workshop download" }
+          "HOR_DLL=$($dll.FullName)" | Out-File $env:GITHUB_ENV -Append
+      - name: Install ILSpy command line
+        run: dotnet tool install ilspycmd --tool-path "$env:RUNNER_TEMP/tools"
+      - name: Decompile Hearts of RimWorld
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP/tools/ilspycmd.exe" -p -o "$env:RUNNER_TEMP/decompiled" "$env:HOR_DLL"
+          if ($LASTEXITCODE -ne 0) { throw "ILSpy failed" }
+          $out = "$env:RUNNER_TEMP/relevant"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Get-ChildItem "$env:RUNNER_TEMP/decompiled" -Recurse -Filter *.cs |
+            Select-String -Pattern 'class Aircraft|class Air|class PlaneLook|HOR_Plane_Fighter|HOR_Plane_CAS|HOR_Plane_Bomber|Airfield|airWings|ScrollView' -List |
+            ForEach-Object { Copy-Item $_.Path $out -Force }
+          Copy-Item "$env:HOR_DLL" "$out/HeartsOfRimWorld.dll"
+          Compress-Archive -Path "$out/*" -DestinationPath "$env:RUNNER_TEMP/hor-inspection.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hor-inspection
+          path: ${{ runner.temp }}/hor-inspection.zip
+          if-no-files-found: error
+          retention-days: 7
