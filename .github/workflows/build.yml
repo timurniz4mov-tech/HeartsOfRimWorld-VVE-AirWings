@@ -23,7 +23,7 @@ jobs:
           $package = Join-Path $env:RUNNER_TEMP 'package/HeartsOfRimWorld_VVE_AirWings'
           New-Item -ItemType Directory -Force -Path $package | Out-Null
           Copy-Item About $package -Recurse -Force
-          Copy-Item Defs $package -Recurse -Force
+          if (Test-Path Defs) { Copy-Item Defs $package -Recurse -Force }
           New-Item -ItemType Directory -Force -Path (Join-Path $package '1.7/Assemblies') | Out-Null
           Copy-Item (Join-Path $env:RUNNER_TEMP 'mod/1.7/Assemblies/VVEAirWingsForHoR.dll') (Join-Path $package '1.7/Assemblies/') -Force
           if (-not (Test-Path (Join-Path $package '1.7/Assemblies/VVEAirWingsForHoR.dll'))) { throw 'Compiled DLL missing.' }
