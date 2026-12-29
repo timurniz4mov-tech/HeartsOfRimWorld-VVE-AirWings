@@ -1,0 +1,37 @@
+name: Build Hearts of RimWorld VVE Air Wings
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore and compile
+        run: dotnet build Source/VVEAirWingsForHoR.csproj --configuration Release --output "${{ runner.temp }}/mod/1.7/Assemblies"
+      - name: Assemble installable mod ZIP
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP 'package/HeartsOfRimWorld_VVE_AirWings'
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          Copy-Item About $package -Recurse -Force
+          Copy-Item Defs $package -Recurse -Force
+          New-Item -ItemType Directory -Force -Path (Join-Path $package '1.7/Assemblies') | Out-Null
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'mod/1.7/Assemblies/VVEAirWingsForHoR.dll') (Join-Path $package '1.7/Assemblies/') -Force
+          if (-not (Test-Path (Join-Path $package '1.7/Assemblies/VVEAirWingsForHoR.dll'))) { throw 'Compiled DLL missing.' }
+          Compress-Archive -Path $package -DestinationPath (Join-Path $env:RUNNER_TEMP 'HeartsOfRimWorld_VVE_AirWings_1.7.zip') -Force
+      - name: Upload installable mod ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: HeartsOfRimWorld-VVE-AirWings-1.7
+          path: ${{ runner.temp }}/HeartsOfRimWorld_VVE_AirWings_1.7.zip
+          if-no-files-found: error
+          retention-days: 30
