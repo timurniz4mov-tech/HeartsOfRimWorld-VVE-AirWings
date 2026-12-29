@@ -21,7 +21,7 @@ jobs:
         run: |
           $steam = Join-Path $env:RUNNER_TEMP 'steamcmd/steamcmd.exe'
           & $steam +force_install_dir "$env:RUNNER_TEMP/steam" +login anonymous +workshop_download_item 294100 3833698946 validate +quit
-          if ($LASTEXITCODE -ne 0) { throw "SteamCMD failed with exit code $LASTEXITCODE" }
+          # SteamCMD may return 7 after its self-update although the Workshop item downloaded successfully. Verify the expected DLL below instead.
           $dll = Get-ChildItem "$env:RUNNER_TEMP/steam" -Recurse -Filter HeartsOfRimWorld.dll | Where-Object { $_.FullName -match '1.7' } | Select-Object -First 1
           if (-not $dll) { throw "HeartsOfRimWorld.dll 1.7 not found in Workshop download" }
           "HOR_DLL=$($dll.FullName)" | Out-File $env:GITHUB_ENV -Append
