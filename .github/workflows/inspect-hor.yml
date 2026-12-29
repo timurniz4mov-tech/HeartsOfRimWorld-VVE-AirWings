@@ -38,7 +38,8 @@ jobs:
       - name: Decompile Hearts of RimWorld
         shell: pwsh
         run: |
-          & "$env:RUNNER_TEMP/tools/ilspycmd.exe" -p -o "$env:RUNNER_TEMP/decompiled" "$env:HOR_DLL"
+          $env:PATH = "$env:RUNNER_TEMP/tools;$env:PATH"
+          ilspycmd -p -o "$env:RUNNER_TEMP/decompiled" "$env:HOR_DLL"
           if ($LASTEXITCODE -ne 0) { throw "ILSpy failed with exit code $LASTEXITCODE" }
           $out = "$env:RUNNER_TEMP/relevant"
           New-Item -ItemType Directory -Force $out | Out-Null
