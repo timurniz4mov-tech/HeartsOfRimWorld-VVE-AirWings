@@ -32,17 +32,17 @@ public sealed class VVEAirWingsMod : Mod
         public float Range;
         public float Cost;
         public float Power;
-        public string BuildableDef;
+        public string Research;
         public string Job;
     }
 
     private static readonly PlaneInfo[] Planes =
     {
-        new() { Key="HOR_Plane_Warbird", Name="Боевая птица", RoleName="Истребитель", Texture="Things/Vehicles/Tier2/Tier2_Warplane/Tier2_Warplane_north", Role=0, Range=20f, Cost=8.5f, Power=0.92f, BuildableDef="VVE_Warbird_Blueprint", Job="Воздушное превосходство; бой с вражескими самолётами." },
-        new() { Key="HOR_Plane_Smuggler", Name="Контрабандист", RoleName="Лёгкий штурмовик", Texture="Things/Vehicles/Tier2/Tier2_Airplane/Tier2_Airplane_north", Role=1, Range=13f, Cost=7.5f, Power=0.72f, BuildableDef="VVE_Smuggler_Blueprint", Job="Лёгкая бомбовая поддержка; нагрузка меньше A-20." },
-        new() { Key="HOR_Plane_Mosquito", Name="Комар", RoleName="Штурмовик", Texture="Things/Vehicles/Tier2/Tier2_Helicopter/Tier2_Helicopter_north", Role=1, Range=15f, Cost=10.5f, Power=0.98f, BuildableDef="VVE_Mosquito_Blueprint", Job="Усиленная бомбовая поддержка." },
-        new() { Key="HOR_Plane_Louie", Name="Луи", RoleName="Тяжёлый штурмовик", Texture="Things/Vehicles/Tier3/Tier3_TransportHelicopter/Tier3_TransportHelicopter_north", Role=1, Range=17f, Cost=13.5f, Power=1.24f, BuildableDef="VVE_Louie_Blueprint", Job="Тяжёлые бомбовые удары по войскам." },
-        new() { Key="HOR_Plane_Cherokee", Name="Чероки", RoleName="Дальний бомбардировщик", Texture="Things/Vehicles/Tier3/Tier3_CargoHelicopter/Tier3_CargoHelicopter_north", Role=2, Range=22f, Cost=19f, Power=1.05f, BuildableDef="VVE_Cherokee_Blueprint", Job="Дальняя бомбардировка; дальность немного больше F-45." }
+        new() { Key="HOR_Plane_Warbird", Name="Боевая птица", RoleName="Истребитель", Texture="Things/Vehicles/Tier2/Tier2_Warplane/Tier2_Warplane_north", Role=0, Range=20f, Cost=8.5f, Power=0.92f, Research="VVE_CombatVehicles", Job="Воздушное превосходство; бой с вражескими самолётами." },
+        new() { Key="HOR_Plane_Smuggler", Name="Контрабандист", RoleName="Лёгкий штурмовик", Texture="Things/Vehicles/Tier2/Tier2_Airplane/Tier2_Airplane_north", Role=1, Range=13f, Cost=7.5f, Power=0.72f, Research="VVE_AerialVehicles", Job="Лёгкая бомбовая поддержка; нагрузка меньше A-20." },
+        new() { Key="HOR_Plane_Mosquito", Name="Комар", RoleName="Штурмовик", Texture="Things/Vehicles/Tier2/Tier2_Helicopter/Tier2_Helicopter_north", Role=1, Range=15f, Cost=10.5f, Power=0.98f, Research="VVE_AerialVehicles", Job="Усиленная бомбовая поддержка." },
+        new() { Key="HOR_Plane_Louie", Name="Луи", RoleName="Тяжёлый штурмовик", Texture="Things/Vehicles/Tier3/Tier3_TransportHelicopter/Tier3_TransportHelicopter_north", Role=1, Range=17f, Cost=13.5f, Power=1.24f, Research="VVE_Louie", Job="Тяжёлые бомбовые удары по войскам." },
+        new() { Key="HOR_Plane_Cherokee", Name="Чероки", RoleName="Дальний бомбардировщик", Texture="Things/Vehicles/Tier3/Tier3_CargoHelicopter/Tier3_CargoHelicopter_north", Role=2, Range=22f, Cost=19f, Power=1.05f, Research="VVE_Cherokee", Job="Дальняя бомбардировка; дальность немного больше F-45." }
     };
 
     public VVEAirWingsMod(ModContentPack content) : base(content)
@@ -234,10 +234,8 @@ public sealed class VVEAirWingsMod : Mod
 
     private static bool VveResearchFinished(PlaneInfo info)
     {
-        var buildable = DefDatabase<ThingDef>.GetNamedSilentFail(info.BuildableDef);
-        var requirements = buildable?.researchPrerequisites;
-        if (requirements == null || requirements.Count == 0) return true;
-        return requirements.Where(r => r != null).All(r => r.IsFinished);
+        var research = DefDatabase<ResearchProjectDef>.GetNamedSilentFail(info.Research);
+        return research != null && research.IsFinished;
     }
 
     private static void PatchPrefix(Harmony harmony, Type type, string name, string patch, int count)
