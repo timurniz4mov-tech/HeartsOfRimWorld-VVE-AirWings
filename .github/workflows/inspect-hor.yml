@@ -16,21 +16,22 @@ jobs:
         run: |
           Invoke-WebRequest -Uri 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip' -OutFile "$env:RUNNER_TEMP/steamcmd.zip"
           Expand-Archive "$env:RUNNER_TEMP/steamcmd.zip" "$env:RUNNER_TEMP/steamcmd" -Force
-      - name: Download Hearts of RimWorld 1.7 from Workshop
+      - name: Download Hearts of RimWorld Workshop item
         shell: pwsh
         run: |
           $steam = Join-Path $env:RUNNER_TEMP 'steamcmd/steamcmd.exe'
           $installDir = Join-Path $env:RUNNER_TEMP 'steam'
           New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-          $args = @('+force_install_dir', $installDir, '+login', 'anonymous', '+workshop_download_item', '294100', '3833698946', 'validate', '+quit')
+          $args = @('+force_install_dir', $installDir, '+login', 'anonymous', '+workshop_download_item', '294100', '3833698946', '+quit')
           $proc = Start-Process -FilePath $steam -ArgumentList $args -Wait -PassThru -NoNewWindow
           Write-Host "SteamCMD exit code: $($proc.ExitCode)"
           $item = Join-Path $installDir 'steamapps/workshop/content/294100/3833698946'
-          if (-not (Test-Path $item)) { throw "Workshop download folder missing: $item" }
-          Write-Host "Downloaded Workshop files:"
-          Get-ChildItem $item -Recurse -File | Select-Object -First 50 | ForEach-Object { Write-Host $_.FullName }
-          $dll = Get-ChildItem $item -Recurse -File -Filter HeartsOfRimWorld.dll | Where-Object { $_.FullName -match '[\\/]1\.7[\\/]' } | Select-Object -First 1
-          if (-not $dll) { throw "HeartsOfRimWorld.dll under a 1.7 folder not found" }
+          if (-not (Test-Path $item)) { throw "Workshop folder missing: $item" }
+          $files = Get-ChildItem $item -Recurse -File
+          Write-Host "Workshop file count: $($files.Count)"
+          $files | ForEach-Object { Write-Host $_.FullName }
+          $dll = $files | Where-Object { $_.Name -eq 'HeartsOfRimWorld.dll' } | Select-Object -First 1
+          if (-not $dll) { throw "HeartsOfRimWorld.dll not found in downloaded item. See listed files." }
           "HOR_DLL=$($dll.FullName)" | Out-File $env:GITHUB_ENV -Append
       - name: Install ILSpy command line
         run: dotnet tool install ilspycmd --tool-path "$env:RUNNER_TEMP/tools"
