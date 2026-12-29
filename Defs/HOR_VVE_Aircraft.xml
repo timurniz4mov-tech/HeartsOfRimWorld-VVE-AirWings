@@ -1,33 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Defs>
+  <!-- These are HoR strategic stockpile items. Their VVE vehicle models remain supplied by the required VVE mods. -->
   <ThingDef ParentName="HOR_PlaneBase">
-    <defName>HOR_Plane_Warbird</defName><label>Боевая птица (Warbird)</label>
-    <description>Истребитель из Vanilla Vehicles Expanded. Сражается с вражескими самолётами и немного уступает F-45.</description>
-    <graphicData><texPath>Things/HOR/Air/Fighter</texPath></graphicData>
-    <statBases><MarketValue>1500</MarketValue></statBases><techLevel>Industrial</techLevel>
+    <defName>HOR_Plane_Warbird</defName>
+    <label>Боевая птица (Warbird)</label>
+    <description>Истребитель VVE. Воздушное превосходство; немного уступает F-45 по силе.</description>
+    <graphicData><texPath>Things/HOR/Air/Fighter</texPath><drawSize>(1.6,1.6)</drawSize></graphicData>
+    <statBases><MarketValue>2950</MarketValue><Mass>3000</Mass></statBases>
+    <techLevel>Industrial</techLevel>
   </ThingDef>
   <ThingDef ParentName="HOR_PlaneBase">
-    <defName>HOR_Plane_Smuggler</defName><label>Контрабандист (Smuggler)</label>
-    <description>Лёгкий ударный самолёт из Vanilla Vehicles Expanded. Несёт меньшую бомбовую нагрузку, чем A-20.</description>
-    <graphicData><texPath>Things/HOR/Air/CAS</texPath></graphicData>
-    <statBases><MarketValue>1450</MarketValue></statBases><techLevel>Industrial</techLevel>
+    <defName>HOR_Plane_Smuggler</defName>
+    <label>Контрабандист (Smuggler)</label>
+    <description>Лёгкий ударный самолёт VVE. Небольшая бомбовая нагрузка, слабее A-20.</description>
+    <graphicData><texPath>Things/HOR/Air/CAS</texPath><drawSize>(1.6,1.6)</drawSize></graphicData>
+    <statBases><MarketValue>3780</MarketValue><Mass>3000</Mass></statBases>
+    <techLevel>Industrial</techLevel>
   </ThingDef>
   <ThingDef ParentName="HOR_PlaneBase">
-    <defName>HOR_Plane_Mosquito</defName><label>Комар (Mosquito)</label>
-    <description>Ударный вертолёт из Vanilla Vehicles Expanded. Наносит более сильные удары, чем Контрабандист.</description>
-    <graphicData><texPath>Things/HOR/Air/Rotor</texPath></graphicData>
-    <statBases><MarketValue>1850</MarketValue></statBases><techLevel>Industrial</techLevel>
+    <defName>HOR_Plane_Mosquito</defName>
+    <label>Комар (Mosquito)</label>
+    <description>Ударный вертолёт VVE. Бомбовая поддержка сильнее, чем у Контрабандиста.</description>
+    <graphicData><texPath>Things/HOR/Air/CAS</texPath><drawSize>(1.6,1.6)</drawSize></graphicData>
+    <statBases><MarketValue>4050</MarketValue><Mass>3000</Mass></statBases>
+    <techLevel>Industrial</techLevel>
   </ThingDef>
   <ThingDef ParentName="HOR_PlaneBase">
-    <defName>HOR_Plane_Louie</defName><label>Луи (Louie)</label>
-    <description>Тяжёлый ударный вертолёт из Vanilla Vehicles Expanded - Tier 3. Выполняет самые мощные тактические бомбовые удары.</description>
-    <graphicData><texPath>Things/HOR/Air/Rotor</texPath></graphicData>
-    <statBases><MarketValue>2700</MarketValue></statBases><techLevel>Spacer</techLevel>
+    <defName>HOR_Plane_Louie</defName>
+    <label>Луи (Louie)</label>
+    <description>Тяжёлый ударный вертолёт VVE Tier 3. Очень мощные бомбовые удары по наземным войскам.</description>
+    <graphicData><texPath>Things/HOR/Air/CAS</texPath><drawSize>(1.6,1.6)</drawSize></graphicData>
+    <statBases><MarketValue>7230</MarketValue><Mass>3000</Mass></statBases>
+    <techLevel>Spacer</techLevel>
   </ThingDef>
   <ThingDef ParentName="HOR_PlaneBase">
-    <defName>HOR_Plane_Cherokee</defName><label>Чероки (Cherokee)</label>
-    <description>Дальний бомбардировщик на базе Cherokee из Vanilla Vehicles Expanded - Tier 3. Предназначен для ударов по наземным стратегическим целям.</description>
-    <graphicData><texPath>Things/HOR/Air/Bomber</texPath></graphicData>
-    <statBases><MarketValue>3300</MarketValue></statBases><techLevel>Spacer</techLevel>
+    <defName>HOR_Plane_Cherokee</defName>
+    <label>Чероки (Cherokee)</label>
+    <description>Дальний транспортный вертолёт VVE Tier 3, переоборудованный в стратегический бомбардировщик для HoR.</description>
+    <graphicData><texPath>Things/HOR/Air/Bomber</texPath><drawSize>(1.6,1.6)</drawSize></graphicData>
+    <statBases><MarketValue>12625</MarketValue><Mass>3000</Mass></statBases>
+    <techLevel>Spacer</techLevel>
   </ThingDef>
 </Defs>
