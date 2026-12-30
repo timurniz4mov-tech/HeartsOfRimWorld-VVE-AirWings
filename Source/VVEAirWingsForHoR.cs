@@ -1013,7 +1013,8 @@ public sealed class VVEAirWingsMod : Mod
             {
                 int currentNext = Convert.ToInt32(Read(__0, "next"));
                 state.LastDropIndex = currentNext;
-                if (currentNext >= (Read(__0, "drops") as IList)?.Count)
+                var drops = Read(__0, "drops") as IList;
+                if (drops != null && currentNext >= drops.Count)
                     Write(__0, "speed", state.CruiseSpeed);
                 else if (state.BombingStarted)
                     Write(__0, "speed", state.CruiseSpeed * state.Info.BombPassSpeedFactor);
