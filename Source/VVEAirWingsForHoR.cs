@@ -23,6 +23,7 @@ public sealed class VVEAirWingsMod : Mod
     private static Vector2 airfieldScroll;
     private static readonly ConditionalWeakTable<object, BattlePlaneRuntime> BattlePlaneModels = new();
     private static readonly ConditionalWeakTable<object, object> AppliedBattleFlights = new();
+    private static readonly ConditionalWeakTable<object, BattlePlaneRuntime> FlightBattleModels = new();
 
     private sealed class PlaneInfo
     {
@@ -108,6 +109,7 @@ public sealed class VVEAirWingsMod : Mod
             var airBattle = FindType("HOR.AirBattle");
             PatchPostfixAny(harmony, airBattle, "Sync", nameof(AirBattleSyncPostfix), 3);
             PatchPostfixAny(harmony, airBattle, "Tick", nameof(AirBattleTickPostfix), 3);
+            PatchPrefixAny(harmony, FindType("HOR.AirShow"), "Guns", nameof(WarbirdGunsPrefix), 2, typeof(void));
 
             Log.Message("[VVE Air Wings] Installed. VVE aircraft use the native Vehicle production category; HoR's original F-45, A-20 and B-6 roles are unchanged.");
         }
@@ -685,6 +687,9 @@ public sealed class VVEAirWingsMod : Mod
                         runtime = new BattlePlaneRuntime { Info = info, CooldownTicks = info.CooldownTicks };
                 }
 
+                if (runtime != null && !FlightBattleModels.TryGetValue(flight, out _))
+                    FlightBattleModels.Add(flight, runtime);
+
                 if (runtime?.Info != null)
                 {
                     object look = BuildVvePlaneLook(runtime.Info);
@@ -785,6 +790,26 @@ public sealed class VVEAirWingsMod : Mod
             Log.Warning("[VVE Air Wings] Could not create VVE battle sprite for " + info.Key + ": " + ex.Message);
             return null;
         }
+    }
+
+    // AirShow.Guns is the dogfight-only gun loop. Skip one in ten calls
+    // for Warbird flights to make its cannon fire about 10% lighter.
+    private static bool WarbirdGunsPrefix(object __0, int __1)
+    {
+        try
+        {
+            if (__0 != null &&
+                FlightBattleModels.TryGetValue(__0, out var runtime) &&
+                runtime.Info?.Key == "VVE_Warbird")
+            {
+                return (__1 % 10) != 0;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Warbird dogfight gun balance skipped: " + ex.Message);
+        }
+        return true;
     }
 
     private static void ReduceWarbirdStrafe(object flight)
