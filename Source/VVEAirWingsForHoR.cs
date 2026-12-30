@@ -704,7 +704,7 @@ public sealed class VVEAirWingsMod : Mod
                     {
                         Write(plane, "ready", now + runtime.CooldownTicks);
                         SetAirSideNext(show, Convert.ToInt32(Read(flight, "nation")),
-                            Convert.ToBoolean(Read(flight, "mineSide")), now + runtime.CooldownTicks);
+                            Convert.ToBoolean(Read(flight, "mineSide")), now + 60);
                     }
                 }
 
