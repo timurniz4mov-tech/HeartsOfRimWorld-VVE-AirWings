@@ -3,9 +3,9 @@
   <name>Hearts of RimWorld - VVE Air Wings</name>
   <author>Timur</author>
   <packageId>timurniz4mov.heartsofrimworld.vveairwings</packageId>
-  <modVersion>1.5.1</modVersion>
+  <modVersion>1.5.2</modVersion>
   <supportedVersions><li>1.7</li></supportedVersions>
-  <description>Integrates five VVE aircraft into Hearts of RimWorld. Uses native VVE battle textures. Restores the native 7–12 second sortie queue; individual VVE bombers pause between bomb releases at 2.0, 1.5, 1.2 and 1.0 seconds. Warbird has 30% lower power and 7% lower flight speed; Smuggler is 7% slower. Native F-45, A-20 and B-6 remain unchanged.</description>
+  <description>Integrates five existing VVE aircraft into Hearts of RimWorld. Selected wing cards use the actual VVE vehicle texture and model name. Bombs are released as spaced detonations while aircraft keep moving at reduced bombing-pass speed. Smuggler: 1.8 s interval, 50% smaller blast radius and 42.5% lower damage. Mosquito: 1.4 s, radius -30%, damage -32.5%. Louie: 1.1 s, radius -25%, damage -22.5%. Cherokee: 0.9 s, radius -17.5%, damage -12.5%. Cherokee slows to 55% speed on its bombing pass; other bombers slow to 60%. Warbird stays 30% weaker. Native F-45, A-20 and B-6 remain unchanged.</description>
   <modDependencies>
     <li><packageId>brrainz.harmony</packageId><displayName>Harmony</displayName></li>
     <li><packageId>SmashPhil.VehicleFramework</packageId><displayName>Vehicle Framework</displayName></li>
