@@ -74,7 +74,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ILSpy failed with exit code $LASTEXITCODE" }
           $out = "$env:RUNNER_TEMP/relevant"
           New-Item -ItemType Directory -Force $out | Out-Null
-          $patterns = 'class Aircraft|class Air|class PlaneLook|class AirShow|class AirBattle|VveDef|vveDefs|PlaneCard|Bombard|Strafe|AirfieldView|AirTabUI|Ready|readyAt|Bombing'
+          $patterns = 'class FactionRules|StartKnown|StartKnown|FactionRules|class Nation|class Tech|class Aircraft|class Air|class PlaneLook|class AirShow|class AirBattle|VveDef|vveDefs|PlaneCard|Bombard|Strafe|AirfieldView|AirTabUI|Ready|readyAt|Bombing'
           Get-ChildItem "$env:RUNNER_TEMP/decompiled" -Recurse -Filter *.cs |
             Select-String -Pattern $patterns -List |
             ForEach-Object { Copy-Item $_.Path $out -Force }
