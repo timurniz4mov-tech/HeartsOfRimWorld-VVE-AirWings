@@ -3,9 +3,9 @@
   <name>Hearts of RimWorld - VVE Air Wings</name>
   <author>Timur</author>
   <packageId>timurniz4mov.heartsofrimworld.vveairwings</packageId>
-  <modVersion>1.5.2.2</modVersion>
+  <modVersion>1.5.2.3</modVersion>
   <supportedVersions><li>1.7</li></supportedVersions>
-  <description>Integrates VVE aircraft into Hearts of RimWorld. Corrects the actual faction starting-research defaults: Industrial and unspecified-tech factions start with Basic Vehicles only; Spacer factions start with Basic and Combat Vehicles; Ultra factions use the Industrial starting set. Military Aviation is never granted as starting knowledge and requires TransportPod plus Combat Vehicles. Strategic Bombing requires Military Aviation plus Aerial Vehicles. Existing non-player factions are migrated once when HoR checks their research. Factions keep older vehicles available after unlocking newer models. When Combat Vehicles is unlocked, eligible factions receive 1–5 Warbirds. HoR's native aircraft are blocked at FactionRules.Allows before they can enter AI stock or be refilled: F-45/A-20 require Military Aviation and B-6 requires Strategic Bombing. The filter runs during initial air setup and every AI air day; existing unauthorized stock and world-map wings are removed. Factions with Combat Vehicles receive 1–5 starting Warbirds.</description>
+  <description>Integrates VVE aircraft into Hearts of RimWorld. Factions with Combat Vehicles receive 1–5 starting Warbirds. Native F-45/A-20 require Military Aviation and B-6 requires Strategic Bombing unless the optional original faction starting research setting is enabled. Existing unauthorized native aircraft are removed when the custom start-research rules are active. Udar and Burya vehicles from VVE Tier 3 can fire at aircraft during battles using model-specific hit chances; B-6 is more vulnerable during its bomb run. Both features have saved in-game settings.</description>
   <modDependencies>
     <li><packageId>brrainz.harmony</packageId><displayName>Harmony</displayName></li>
     <li><packageId>SmashPhil.VehicleFramework</packageId><displayName>Vehicle Framework</displayName></li>
