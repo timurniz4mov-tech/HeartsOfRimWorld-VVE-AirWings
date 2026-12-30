@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -20,6 +21,8 @@ public sealed class VVEAirWingsMod : Mod
     private static Type roleType;
     private static MethodInfo aircraftKeyOf;
     private static Vector2 airfieldScroll;
+    private static readonly ConditionalWeakTable<object, BattlePlaneRuntime> BattlePlaneModels = new();
+    private static readonly ConditionalWeakTable<object, object> AppliedBattleFlights = new();
 
     private sealed class PlaneInfo
     {
@@ -32,6 +35,7 @@ public sealed class VVEAirWingsMod : Mod
         public float Power;
         public string Research;
         public string Job;
+        public int CooldownTicks = 900;
     }
 
     // These are the real VVE vehicle ThingDef names. They are already listed by
@@ -39,10 +43,10 @@ public sealed class VVEAirWingsMod : Mod
     private static readonly PlaneInfo[] Planes =
     {
         new() { Key="VVE_Warbird", Name="Боевая птица", RoleName="Истребитель", Texture="Things/Vehicles/Tier2/Tier2_Warplane/Tier2_Warplane_north", Role=0, Range=18f, Power=0.92f, Research="VVE_CombatVehicles", Job="Воздушное превосходство; бой с вражескими самолётами." },
-        new() { Key="VVE_Smuggler", Name="Контрабандист", RoleName="Лёгкий штурмовик", Texture="Things/Vehicles/Tier2/Tier2_Airplane/Tier2_Airplane_north", Role=1, Range=13f, Power=0.72f, Research="VVE_AerialVehicles", Job="Лёгкий бомбовый удар; нагрузка меньше A-20." },
-        new() { Key="VVE_Mosquito", Name="Комар", RoleName="Штурмовик", Texture="Things/Vehicles/Tier2/Tier2_Helicopter/Tier2_Helicopter_north", Role=1, Range=15f, Power=0.98f, Research="VVE_AerialVehicles", Job="Удар сильнее, чем у Контрабандиста." },
-        new() { Key="VVE_Louie", Name="Луи", RoleName="Тяжёлый штурмовик", Texture="Things/Vehicles/Tier3/Tier3_TransportHelicopter/Tier3_TransportHelicopter_north", Role=1, Range=17f, Power=1.24f, Research="VVE_Louie", Job="Тяжёлые бомбовые удары по наземным войскам." },
-        new() { Key="VVE_Cherokee", Name="Чероки", RoleName="Дальний бомбардировщик", Texture="Things/Vehicles/Tier3/Tier3_CargoHelicopter/Tier3_CargoHelicopter_north", Role=2, Range=22f, Power=1.05f, Research="VVE_Cherokee", Job="Дальняя бомбардировка; дальность немного больше F-45." }
+        new() { Key="VVE_Smuggler", Name="Контрабандист", RoleName="Лёгкий штурмовик", Texture="Things/Vehicles/Tier2/Tier2_Airplane/Tier2_Airplane_north", Role=1, Range=13f, Power=0.72f, CooldownTicks=120, Research="VVE_AerialVehicles", Job="Лёгкий бомбовый удар; нагрузка меньше A-20." },
+        new() { Key="VVE_Mosquito", Name="Комар", RoleName="Штурмовик", Texture="Things/Vehicles/Tier2/Tier2_Helicopter/Tier2_Helicopter_north", Role=1, Range=15f, Power=0.98f, CooldownTicks=90, Research="VVE_AerialVehicles", Job="Удар сильнее, чем у Контрабандиста." },
+        new() { Key="VVE_Louie", Name="Луи", RoleName="Тяжёлый штурмовик", Texture="Things/Vehicles/Tier3/Tier3_TransportHelicopter/Tier3_TransportHelicopter_north", Role=1, Range=17f, Power=1.24f, CooldownTicks=72, Research="VVE_Louie", Job="Тяжёлые бомбовые удары по наземным войскам." },
+        new() { Key="VVE_Cherokee", Name="Чероки", RoleName="Дальний бомбардировщик", Texture="Things/Vehicles/Tier3/Tier3_CargoHelicopter/Tier3_CargoHelicopter_north", Role=2, Range=22f, Power=1.05f, CooldownTicks=60, Research="VVE_Cherokee", Job="Дальняя бомбардировка; дальность немного больше F-45." }
     };
 
     public VVEAirWingsMod(ModContentPack content) : base(content)
@@ -99,6 +103,12 @@ public sealed class VVEAirWingsMod : Mod
             {
                 Log.Warning("[VVE Air Wings] WingCard was not found; reducing a custom wing's size may return vehicles to the wrong stock key.");
             }
+
+            // Link each role-only HoR battle slot to the actual VVE model stored in an air wing.
+            var airBattle = FindType("HOR.AirBattle");
+            PatchPostfixAny(harmony, airBattle, "Sync", nameof(AirBattleSyncPostfix), 3);
+            PatchPostfixAny(harmony, airBattle, "Tick", nameof(AirBattleTickPostfix), 3);
+            PatchPrefixAny(harmony, airBattle, "Gap", nameof(AirGapPrefix), 1, typeof(int));
 
             Log.Message("[VVE Air Wings] Installed. VVE aircraft use the native Vehicle production category; HoR's original F-45, A-20 and B-6 roles are unchanged.");
         }
@@ -512,4 +522,241 @@ public sealed class VVEAirWingsMod : Mod
         var property = instance.GetType().GetProperty(name, AnyFlags);
         if (property?.CanWrite == true) property.SetValue(instance, value);
     }
+
+    private sealed class BattlePlaneRuntime
+    {
+        public PlaneInfo Info;
+        public int CooldownTicks;
+    }
+
+    private static void PatchPostfixAny(Harmony harmony, Type type, string name, string patchName, int parameterCount)
+    {
+        if (type == null) { Log.Warning("[VVE Air Wings] HoR battle type missing for " + name); return; }
+        var target = FindMethod(type, name, parameterCount);
+        if (target == null) { Log.Warning("[VVE Air Wings] HoR battle method not found: " + name); return; }
+        harmony.Patch(target, postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(patchName, StaticFlags)));
+    }
+
+    private static void PatchPrefixAny(Harmony harmony, Type type, string name, string patchName, int parameterCount, Type returnType)
+    {
+        if (type == null) return;
+        var target = type.GetMethods(AnyFlags).FirstOrDefault(m =>
+            m.Name == name && m.GetParameters().Length == parameterCount && m.ReturnType == returnType);
+        if (target == null) { Log.Warning("[VVE Air Wings] HoR timing method not found: " + name); return; }
+        harmony.Patch(target, prefix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(patchName, StaticFlags)));
+    }
+
+    // A one-second shared gap lets each simulated aircraft's own rearm timer
+    // determine the next strike. Native HoR planes retain their original 15 s timer.
+    private static bool AirGapPrefix(ref int __result)
+    {
+        __result = 60;
+        return false;
+    }
+
+    private static void AirBattleSyncPostfix(object[] __args)
+    {
+        try
+        {
+            if (__args == null || __args.Length < 3) return;
+            object world = __args[0];
+            object side = __args[1];
+            int now = Convert.ToInt32(__args[2]);
+            int nation = Convert.ToInt32(Read(side, "nation"));
+            int region = Convert.ToInt32(Read(side, "region"));
+            var planes = Read(side, "planes") as IEnumerable;
+            if (planes == null) return;
+
+            foreach (var plane in planes)
+            {
+                if (plane == null || BattlePlaneModels.TryGetValue(plane, out _)) continue;
+                int role = Convert.ToInt32(Read(plane, "role"));
+                string key = PickBattleAircraft(world, nation, region, role);
+                var info = Info(key);
+                int cooldown = info?.CooldownTicks ?? 900;
+                BattlePlaneModels.Add(plane, new BattlePlaneRuntime { Info = info, CooldownTicks = cooldown });
+                if (info != null) Write(plane, "ready", now + cooldown);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] AirBattle.Sync mapping skipped: " + ex.Message);
+        }
+    }
+
+    private static string PickBattleAircraft(object world, int nation, int region, int role)
+    {
+        var weights = new List<(string key, int count)>();
+        var wings = Read(world, "airWings") as IEnumerable;
+        if (wings != null)
+        {
+            var inRange = FindMethod(FindType("HOR.Air"), "InRange", 3);
+            foreach (var wing in wings)
+            {
+                if (wing == null || Convert.ToInt32(Read(wing, "nation")) != nation ||
+                    Convert.ToInt32(Read(wing, "role")) != role) continue;
+
+                if (inRange != null && region >= 0)
+                {
+                    try
+                    {
+                        if (!Convert.ToBoolean(inRange.Invoke(null, new object[] { world, wing, region }))) continue;
+                    }
+                    catch { }
+                }
+
+                var dictionary = Read(wing, "planes") as IDictionary;
+                if (dictionary == null) continue;
+                foreach (DictionaryEntry item in dictionary)
+                {
+                    string key = Convert.ToString(item.Key);
+                    int count = Math.Max(0, Convert.ToInt32(item.Value));
+                    if (count == 0 || (NativeRole(key) != role && Info(key)?.Role != role)) continue;
+                    weights.Add((key, count));
+                }
+            }
+        }
+
+        int total = weights.Sum(x => x.count);
+        if (total <= 0) return NativeKey(role);
+        int choice = Rand.Range(0, total);
+        foreach (var item in weights)
+        {
+            choice -= item.count;
+            if (choice < 0) return item.key;
+        }
+        return weights[weights.Count - 1].key;
+    }
+
+    private static int NativeRole(string key)
+    {
+        return key switch
+        {
+            "HOR_Plane_Fighter" => 0,
+            "HOR_Plane_CAS" => 1,
+            "HOR_Plane_Bomber" => 2,
+            _ => -1
+        };
+    }
+
+    private static string NativeKey(int role)
+    {
+        return role switch
+        {
+            0 => "HOR_Plane_Fighter",
+            1 => "HOR_Plane_CAS",
+            _ => "HOR_Plane_Bomber"
+        };
+    }
+
+    private static void AirBattleTickPostfix(object[] __args)
+    {
+        try
+        {
+            if (__args == null || __args.Length < 2) return;
+            object battlefield = __args[1];
+            object map = Read(battlefield, "Map");
+            if (map == null) return;
+
+            Type showType = FindType("HOR.AirShow");
+            object show = GetMapComponent(map, showType);
+            var flights = Read(show, "flights") as IEnumerable;
+            if (flights == null) return;
+
+            int now = Find.TickManager.TicksGame;
+            foreach (var flight in flights)
+            {
+                if (flight == null || AppliedBattleFlights.TryGetValue(flight, out _)) continue;
+                object plane = Read(flight, "plane");
+                if (plane == null || !BattlePlaneModels.TryGetValue(plane, out var runtime)) continue;
+
+                if (runtime.Info != null)
+                {
+                    object look = BuildVvePlaneLook(runtime.Info);
+                    if (look != null) Write(flight, "look", look);
+
+                    // Warbird's strafing burst is reduced by 10%; native F-45 is untouched.
+                    if (runtime.Info.Key == "VVE_Warbird")
+                        ReduceWarbirdStrafe(flight);
+                    Write(plane, "ready", now + runtime.CooldownTicks);
+                }
+
+                AppliedBattleFlights.Add(flight, new object());
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Battle visual/timing patch skipped: " + ex.Message);
+        }
+    }
+
+    private static object GetMapComponent(object map, Type componentType)
+    {
+        if (map == null || componentType == null) return null;
+        try
+        {
+            var getter = map.GetType().GetMethods(AnyFlags).FirstOrDefault(m =>
+                m.Name == "GetComponent" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0);
+            if (getter != null) return getter.MakeGenericMethod(componentType).Invoke(map, null);
+        }
+        catch { }
+
+        var components = Read(map, "components") as IEnumerable;
+        return components?.Cast<object>().FirstOrDefault(x => componentType.IsInstanceOfType(x));
+    }
+
+    private static object BuildVvePlaneLook(PlaneInfo info)
+    {
+        try
+        {
+            var def = DefDatabase<ThingDef>.GetNamedSilentFail(info.Key);
+            if (def == null) return null;
+
+            object graphic = Read(def, "graphicData");
+            string basePath = Convert.ToString(Read(graphic, "texPath"));
+            if (string.IsNullOrEmpty(basePath)) return null;
+
+            string texturePath = new[] { basePath + "_north", basePath + "_North", basePath }
+                .FirstOrDefault(path => ContentFinder<Texture2D>.Get(path, false) != null);
+            if (texturePath == null) return null;
+
+            var texture = ContentFinder<Texture2D>.Get(texturePath, false);
+            if (texture == null || texture.height <= 0) return null;
+
+            string maskPath = new[] { texturePath + "m", texturePath + "_m", basePath + "_m", basePath + "m" }
+                .FirstOrDefault(path => ContentFinder<Texture2D>.Get(path, false) != null);
+
+            float size = info.Role == 0 ? 17f : info.Role == 2 ? 22f : 16f;
+            float aspect = (float)texture.width / texture.height;
+            float width = aspect >= 1f ? size : size * aspect;
+            float height = aspect >= 1f ? size / aspect : size;
+
+            Type lookType = FindType("HOR.PlaneLook");
+            if (lookType == null) return null;
+            object look = Activator.CreateInstance(lookType);
+            Write(look, "tex", texturePath);
+            Write(look, "mask", maskPath);
+            Write(look, "w", width);
+            Write(look, "h", height);
+            Write(look, "vve", true);
+            Write(look, "plain", false);
+            Write(look, "chopper", info.Key == "VVE_Mosquito" || info.Key == "VVE_Louie" || info.Key == "VVE_Cherokee");
+            Write(look, "def", def);
+            return look;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Could not create VVE battle sprite for " + info.Key + ": " + ex.Message);
+            return null;
+        }
+    }
+
+    private static void ReduceWarbirdStrafe(object flight)
+    {
+        var drops = Read(flight, "drops") as IList;
+        if (drops == null || drops.Count < 10) return;
+        int targetCount = Math.Max(1, Mathf.RoundToInt(drops.Count * 0.90f));
+        while (drops.Count > targetCount) drops.RemoveAt(drops.Count - 1);
+    }
+
 }
