@@ -1,31 +1,29 @@
-# Hearts of RimWorld - VVE Air Wings (RimWorld 1.7)
+# Hearts of RimWorld — VVE Air Wings 1.4.0
 
-This add-on integrates the five existing VVE vehicles into Hearts of RimWorld's strategic aviation.
+Дополнение для RimWorld 1.7, Hearts of RimWorld, Vanilla Vehicles Expanded и VVE Tier 3.
 
-## Production
+## Самолёты и вертолёты
 
-The five machines are the real VVE vehicle definitions, not duplicate HOR aircraft items. Build them under **Production > Vehicles** using the normal Vehicle Framework recipes and their VVE research requirements:
+Используются настоящие VehicleDef из VVE, а не отдельные копии самолётов. В боевой сцене дополнение вызывает штатный метод Hearts of RimWorld `PlaneLook.Vve`: он находит текстуру, маску окраски и VehicleDef. Размер модели рассчитывается по реальному `graphicData.drawSize`.
 
-| Vehicle | Strategic role | Range | Power factor |
-|---|---|---:|---:|
-| Warbird | Fighter | 18 | 0.92 |
-| Smuggler | Light gunship | 13 | 0.72 |
-| Mosquito | Gunship | 15 | 0.98 |
-| Louie | Heavy gunship | 17 | 1.24 |
-| Cherokee | Bomber | 22 | 1.05 |
+| Машина | Роль | Дальность | Сила | Интервал повторного вылета |
+|---|---|---:|---:|---:|
+| Боевая птица (Warbird) | Истребитель | 18 | 90% | Обычный |
+| Контрабандист (Smuggler) | Лёгкий штурмовик | 13 | 72% | 2,0 с |
+| Комар (Mosquito) | Штурмовик | 15 | 98% | 1,5 с |
+| Луи (Louie) | Тяжёлый штурмовик | 17 | 124% | 1,2 с |
+| Чероки (Cherokee) | Бомбардировщик | 22 | 105% | 1,0 с |
 
-The original HOR aircraft catalogue and the native F-45, A-20 and B-6 choices are not replaced.
+Сила задаётся относительно штатного самолёта той же роли в HoR. Warbird слабее F-45 по дальности и силе, его пулемётный огонь в воздушной дуэли и наземная стрельба дополнительно ослаблены.
 
-## Airfields
+## Совместимость со штатной авиацией
 
-When an airfield is selected, a second, horizontally scrollable row appears below the original F-45/A-20/B-6 wing buttons. It lets you form separate VVE wings from the stockpile. The scrollbar and mouse wheel move through all five choices.
+F-45, A-20 и B-6 остаются в оригинальном списке HoR. Для штатных вылетов сохраняются исходные модели и время перезарядки. В смешанной авиации текстура выбирается по конкретному самолёту, привязанному к авиакрылу.
 
-VVE aircraft keep their own stock keys when wings refill, are resized or disbanded. Range and strategic power are based on the selected VVE model.
+## Установка
 
-## Requirements
+1. Включить Harmony, Vehicle Framework, Vanilla Vehicles Expanded, Vanilla Vehicles Expanded - Tier 3 и Hearts of RimWorld.
+2. Распаковать ZIP в папку Mods.
+3. Включить Hearts of RimWorld - VVE Air Wings после зависимостей.
 
-RimWorld 1.7, Hearts of RimWorld - Grand Strategy Overhaul 1.7, Harmony, Vehicle Framework, Vanilla Vehicles Expanded and Vanilla Vehicles Expanded - Tier 3.
-
-## Install
-
-Unpack the generated ZIP into RimWorld/Mods and enable this add-on after its dependencies. Back up a save before testing.
+Для сохранений сделайте резервную копию перед тестированием.
