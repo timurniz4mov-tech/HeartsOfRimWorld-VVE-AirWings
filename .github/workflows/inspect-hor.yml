@@ -43,6 +43,27 @@ jobs:
           }
           Write-Host "Using DLL: $($dll.FullName)"
           "HOR_DLL=$($dll.FullName)" | Out-File $env:GITHUB_ENV -Append
+      - name: Collect Hearts of RimWorld research and faction XML
+        shell: pwsh
+        run: |
+          $modRoot = Split-Path -Parent (Split-Path -Parent "$env:HOR_DLL")
+          $about = Get-ChildItem "$env:RUNNER_TEMP" -Recurse -File -Filter About.xml -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '3833698946' } | Select-Object -First 1
+          if ($about) { $modRoot = $about.Directory.FullName }
+          Write-Host "Workshop mod root: $modRoot"
+          $out = "$env:RUNNER_TEMP/hor-mod-data"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          if (Test-Path (Join-Path $modRoot 'Defs')) {
+            Copy-Item (Join-Path $modRoot 'Defs') (Join-Path $out 'Defs') -Recurse -Force
+          }
+          if (Test-Path (Join-Path $modRoot 'Patches')) {
+            Copy-Item (Join-Path $modRoot 'Patches') (Join-Path $out 'Patches') -Recurse -Force
+          }
+          if ($about) { Copy-Item $about.FullName (Join-Path $out 'About.xml') -Force }
+          Get-ChildItem $out -Recurse -File -Filter *.xml |
+            Select-String -Pattern 'ResearchProjectDef|VVE_|Military aviation|Strategic bombing|TransportPods|TransportPod|AirWing|techLevel' |
+            ForEach-Object { Write-Host "$($_.Path):$($_.LineNumber): $($_.Line.Trim())" }
+          Compress-Archive -Path "$out/*" -DestinationPath "$env:RUNNER_TEMP/hor-mod-data.zip" -Force
       - name: Install ILSpy command line
         run: dotnet tool install ilspycmd --tool-path "$env:RUNNER_TEMP/tools"
       - name: Decompile Hearts of RimWorld
