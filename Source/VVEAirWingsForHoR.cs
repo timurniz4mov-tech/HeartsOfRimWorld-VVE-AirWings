@@ -105,11 +105,16 @@ public sealed class VVEAirWingsMod : Mod
                 Log.Warning("[VVE Air Wings] WingCard was not found; reducing a custom wing's size may return vehicles to the wrong stock key.");
             }
 
-            // Link each role-only HoR battle slot to the actual VVE model stored in an air wing.
+            // HoR builds every visual flight through AirShow.Make, then assigns the
+            // real AirBattle.Plane in AirBattle.Sortie. Hook both points so the chosen
+            // VVE aircraft supplies its actual native PlaneLook and its own rearm time.
             var airBattle = FindType("HOR.AirBattle");
+            var airShow = FindType("HOR.AirShow");
+            PatchPostfixAny(harmony, airShow, "Make", nameof(AirShowMakePostfix), 5);
+            PatchPostfixAny(harmony, airShow, "Strike", nameof(AirShowStrikePostfix), 9);
             PatchPostfixAny(harmony, airBattle, "Sync", nameof(AirBattleSyncPostfix), 3);
-            PatchPostfixAny(harmony, airBattle, "Tick", nameof(AirBattleTickPostfix), 3);
-            PatchPrefixAny(harmony, FindType("HOR.AirShow"), "Guns", nameof(WarbirdGunsPrefix), 2, typeof(void));
+            PatchPostfixAny(harmony, airBattle, "Sortie", nameof(AirBattleSortiePostfix), 2);
+            PatchPrefixAny(harmony, airShow, "Guns", nameof(WarbirdGunsPrefix), 2, typeof(void));
 
             Log.Message("[VVE Air Wings] Installed. VVE aircraft use the native Vehicle production category; HoR's original F-45, A-20 and B-6 roles are unchanged.");
         }
@@ -365,6 +370,8 @@ public sealed class VVEAirWingsMod : Mod
             GUI.color = Color.white;
             TooltipHandler.TipRegion(card,
                 info.Job + "\nДальность: " + info.Range.ToString("0") + " плиток." +
+                "\nСила относительно штатного самолёта роли: " + info.Power.ToString("P0") +
+                (info.CooldownTicks < 900 ? "\nПерезарядка между вылетами: " + (info.CooldownTicks / 60f).ToString("0.0") + " с." : "") +
                 (researched ? "\nВ запасе: " + stock + "." : "\nИсследование: " + info.Research + "."));
 
             if (researched && Widgets.ButtonInvisible(card, true))
@@ -547,12 +554,81 @@ public sealed class VVEAirWingsMod : Mod
         harmony.Patch(target, prefix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(patchName, StaticFlags)));
     }
 
-    // A one-second shared gap lets each simulated aircraft's own rearm timer
-    // determine the next strike. Native HoR planes retain their original 15 s timer.
-    private static bool AirGapPrefix(ref int __result)
+    // Use HoR's own Vve(name) factory. It finds the VVE VehicleDef/BuildDef,
+    // north-facing texture and paint mask; constructing PlaneLook from ThingDef
+    // directly fails for Vehicle Framework's custom Def types.
+    private static object GetVvePlaneLook(PlaneInfo info)
     {
-        __result = 60;
-        return false;
+        if (info == null) return null;
+        try
+        {
+            var lookType = FindType("HOR.PlaneLook");
+            var factory = FindMethod(lookType, "Vve", 2);
+            if (factory == null)
+            {
+                Log.Error("[VVE Air Wings] HoR PlaneLook.Vve(string,bool) was not found.");
+                return null;
+            }
+
+            string modelName = info.Key.StartsWith("VVE_", StringComparison.Ordinal)
+                ? info.Key.Substring(4)
+                : info.Key;
+            object look = factory.Invoke(null, new object[] { modelName, true });
+            if (look == null)
+                Log.Error("[VVE Air Wings] HoR could not resolve the native VVE sprite for " + modelName + ".");
+            return look;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("[VVE Air Wings] HoR native VVE look creation failed for " + info.Key + ": " + ex);
+            return null;
+        }
+    }
+
+    private static void AirShowMakePostfix(object __instance, object[] __args, object __result)
+    {
+        try
+        {
+            if (__result == null || __args == null || __args.Length < 3) return;
+            object world = __args[0];
+            int nation = Convert.ToInt32(__args[1]);
+            int role = Convert.ToInt32(__args[2]);
+            int region = Convert.ToInt32(Read(__instance, "skyRegion") ?? -1);
+
+            // This also covers dogfight visuals, whose flights have no AirBattle.Plane.
+            string key = PickBattleAircraft(world, nation, region, role);
+            PlaneInfo info = Info(key);
+            if (info == null) return;
+
+            object look = GetVvePlaneLook(info);
+            if (look == null) return;
+            Write(__result, "look", look);
+
+            FlightBattleModels.Remove(__result);
+            FlightBattleModels.Add(__result, new BattlePlaneRuntime
+            {
+                Info = info,
+                CooldownTicks = info.CooldownTicks
+            });
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] AirShow.Make aircraft visual mapping failed: " + ex);
+        }
+    }
+
+    private static void AirShowStrikePostfix(object[] __args, object __result)
+    {
+        try
+        {
+            if (__result == null || !FlightBattleModels.TryGetValue(__result, out var runtime)) return;
+            if (runtime.Info?.Key == "VVE_Warbird")
+                ReduceWarbirdStrafe(__result);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Warbird ground-fire balance skipped: " + ex.Message);
+        }
     }
 
     private static void AirBattleSyncPostfix(object[] __args)
@@ -650,70 +726,63 @@ public sealed class VVEAirWingsMod : Mod
         };
     }
 
-    private static void AirBattleTickPostfix(object[] __args)
+    private static void AirBattleSortiePostfix(object[] __args)
     {
         try
         {
             if (__args == null || __args.Length < 2) return;
-            object battlefield = __args[1];
-            object map = Read(battlefield, "Map");
-            if (map == null) return;
-
-            Type showType = FindType("HOR.AirShow");
-            object show = GetMapComponent(map, showType);
+            object show = __args[0];
+            int now = Convert.ToInt32(__args[1]);
             var flights = Read(show, "flights") as IEnumerable;
-            if (flights == null) return;
 
-            int now = Find.TickManager.TicksGame;
-            foreach (var flight in flights)
+            // Sortie assigns flight.plane only after AirShow.Attack has returned.
+            // This is the first safe point to bind the exact plane in the wing to
+            // the visual flight and replace HoR's default 900-tick cooldown.
+            if (flights != null)
             {
-                if (flight == null || AppliedBattleFlights.TryGetValue(flight, out _)) continue;
-                object plane = Read(flight, "plane");
-                BattlePlaneRuntime runtime = null;
-
-                if (plane != null)
-                    BattlePlaneModels.TryGetValue(plane, out runtime);
-                else
+                foreach (var flight in flights)
                 {
-                    // HoR's dogfight flights have no AirBattle.Plane link. Resolve the
-                    // actual VVE fighter from the nation's fighter wings for this region.
-                    object world = GetStaticMember(FindType("HOR.HWorld"), "W");
-                    int nation = Convert.ToInt32(Read(flight, "nation"));
-                    int region = Convert.ToInt32(Read(flight, "region"));
-                    int role = Convert.ToInt32(Read(flight, "role"));
-                    string key = PickBattleAircraft(world, nation, region, role);
-                    var info = Info(key);
-                    if (info != null)
-                        runtime = new BattlePlaneRuntime { Info = info, CooldownTicks = info.CooldownTicks };
-                }
+                    if (flight == null || AppliedBattleFlights.TryGetValue(flight, out _)) continue;
+                    object plane = Read(flight, "plane");
+                    if (plane == null || !BattlePlaneModels.TryGetValue(plane, out var runtime) ||
+                        runtime?.Info == null) continue;
 
-                if (runtime != null && !FlightBattleModels.TryGetValue(flight, out _))
-                    FlightBattleModels.Add(flight, runtime);
-
-                if (runtime?.Info != null)
-                {
-                    object look = BuildVvePlaneLook(runtime.Info);
+                    object look = GetVvePlaneLook(runtime.Info);
                     if (look != null) Write(flight, "look", look);
 
-                    // Reduce the Warbird's ground strafe burst slightly; its strategic
-                    // power factor is also 10% below a standard HoR fighter.
-                    if (runtime.Info.Key == "VVE_Warbird")
-                        ReduceWarbirdStrafe(flight);
+                    FlightBattleModels.Remove(flight);
+                    FlightBattleModels.Add(flight, runtime);
+                    Write(plane, "ready", now + runtime.CooldownTicks);
 
-                    if (plane != null)
-                    {
-                        Write(plane, "ready", now + runtime.CooldownTicks);
-                        SetAirSideNext(show, Convert.ToInt32(Read(flight, "nation")),
-                            Convert.ToBoolean(Read(flight, "mineSide")), now + 60);
-                    }
+                    SetAirSideNext(show, Convert.ToInt32(Read(flight, "nation")),
+                        Convert.ToBoolean(Read(flight, "mineSide")), now + 60);
+                    AppliedBattleFlights.Add(flight, new object());
                 }
+            }
 
-                AppliedBattleFlights.Add(flight, new object());
+            // The side-wide HoR gap is separate from each plane's rearm timer.
+            // Shorten it only on sides that actually contain a VVE aircraft; the
+            // native plane.ready timer still keeps F-45/A-20/B-6 on their 15 s cycle.
+            var sides = Read(show, "sides") as IEnumerable;
+            if (sides != null)
+            {
+                foreach (var side in sides)
+                {
+                    var planes = Read(side, "planes") as IEnumerable;
+                    if (planes == null) continue;
+                    bool hasVve = planes.Cast<object>().Any(p =>
+                        p != null && BattlePlaneModels.TryGetValue(p, out var model) && model?.Info != null);
+                    if (!hasVve) continue;
+
+                    int next = Convert.ToInt32(Read(side, "next"));
+                    if (next > now + 60)
+                        Write(side, "next", now + 60);
+                }
             }
         }
         catch (Exception ex)
         {
-            Log.Warning("[VVE Air Wings] Battle visual/timing patch skipped: " + ex.Message);
+            Log.Warning("[VVE Air Wings] Model-specific sortie cooldown failed: " + ex);
         }
     }
 
@@ -728,67 +797,6 @@ public sealed class VVEAirWingsMod : Mod
             if (Convert.ToBoolean(Read(side, "mineSide")) != mineSide) continue;
             Write(side, "next", nextTick);
             return;
-        }
-    }
-
-    private static object GetMapComponent(object map, Type componentType)
-    {
-        if (map == null || componentType == null) return null;
-        try
-        {
-            var getter = map.GetType().GetMethods(AnyFlags).FirstOrDefault(m =>
-                m.Name == "GetComponent" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0);
-            if (getter != null) return getter.MakeGenericMethod(componentType).Invoke(map, null);
-        }
-        catch { }
-
-        var components = Read(map, "components") as IEnumerable;
-        return components?.Cast<object>().FirstOrDefault(x => componentType.IsInstanceOfType(x));
-    }
-
-    private static object BuildVvePlaneLook(PlaneInfo info)
-    {
-        try
-        {
-            var def = DefDatabase<ThingDef>.GetNamedSilentFail(info.Key);
-            if (def == null) return null;
-
-            object graphic = Read(def, "graphicData");
-            string basePath = Convert.ToString(Read(graphic, "texPath"));
-            if (string.IsNullOrEmpty(basePath)) return null;
-
-            string texturePath = new[] { basePath + "_north", basePath + "_North", basePath }
-                .FirstOrDefault(path => ContentFinder<Texture2D>.Get(path, false) != null);
-            if (texturePath == null) return null;
-
-            var texture = ContentFinder<Texture2D>.Get(texturePath, false);
-            if (texture == null || texture.height <= 0) return null;
-
-            string maskPath = new[] { texturePath + "m", texturePath + "_m", basePath + "_m", basePath + "m" }
-                .FirstOrDefault(path => ContentFinder<Texture2D>.Get(path, false) != null);
-
-            float size = info.Role == 0 ? 17f : info.Role == 2 ? 22f : 16f;
-            float aspect = (float)texture.width / texture.height;
-            float width = aspect >= 1f ? size : size * aspect;
-            float height = aspect >= 1f ? size / aspect : size;
-
-            Type lookType = FindType("HOR.PlaneLook");
-            if (lookType == null) return null;
-            object look = Activator.CreateInstance(lookType);
-            Write(look, "tex", texturePath);
-            Write(look, "mask", maskPath);
-            Write(look, "w", width);
-            Write(look, "h", height);
-            Write(look, "vve", true);
-            Write(look, "plain", false);
-            Write(look, "chopper", false); // The VVE north texture already represents the vehicle; avoid HoR generic rotor overlay.
-            Write(look, "def", def);
-            return look;
-        }
-        catch (Exception ex)
-        {
-            Log.Warning("[VVE Air Wings] Could not create VVE battle sprite for " + info.Key + ": " + ex.Message);
-            return null;
         }
     }
 
