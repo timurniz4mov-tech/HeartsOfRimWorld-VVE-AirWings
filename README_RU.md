@@ -1,4 +1,4 @@
-# Hearts of RimWorld — VVE Air Wings 1.5.0
+# Hearts of RimWorld — VVE Air Wings 1.5.1
 
 Дополнение для RimWorld 1.7, Hearts of RimWorld, Vanilla Vehicles Expanded и VVE Tier 3.
 
