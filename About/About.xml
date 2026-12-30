@@ -3,9 +3,9 @@
   <name>Hearts of RimWorld - VVE Air Wings</name>
   <author>Timur</author>
   <packageId>timurniz4mov.heartsofrimworld.vveairwings</packageId>
-  <modVersion>1.5.3</modVersion>
+  <modVersion>1.5.4</modVersion>
   <supportedVersions><li>1.7</li></supportedVersions>
-  <description>Integrates the five existing VVE aircraft into Hearts of RimWorld. Replaces the original role-based aircraft icons in selected air-wing cards, world-map airfield markers and the selected-wing panel with the actual chosen VVE vehicle texture. Removes the delayed bomb queue: each VVE bomb explodes immediately at its real drop cell during the aircraft pass, with the configured radius and damage scaling. Aircraft keep moving at reduced speed during the bombing run and restore cruise speed afterwards. Native F-45, A-20 and B-6 remain unchanged.</description>
+  <description>Integrates VVE aircraft into Hearts of RimWorld. Adds VVE research prerequisites to HoR military aviation: TransportPod remains required and VVE Combat Vehicles is added; strategic bombing still requires Military Aviation and also requires VVE Aerial Vehicles. New Industrial factions start with VVE Basic Vehicles only. Spacer and higher factions start with Basic and Combat Vehicles. Military Aviation and Strategic Bombing are not granted as starting knowledge. When a faction unlocks VVE Combat Vehicles it receives 1–5 Warbirds; HoR's own vehicle production and research rules continue to govern all older and newer vehicles.</description>
   <modDependencies>
     <li><packageId>brrainz.harmony</packageId><displayName>Harmony</displayName></li>
     <li><packageId>SmashPhil.VehicleFramework</packageId><displayName>Vehicle Framework</displayName></li>
