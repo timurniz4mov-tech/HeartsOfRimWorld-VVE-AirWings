@@ -1052,7 +1052,9 @@ public sealed class VVEAirWingsMod : Mod
 
     private static void FactionStartKnownPostfix(object[] __args, HashSet<ResearchProjectDef> __result)
     {
-        if (__result == null || __args == null || __args.Length < 2) return;
+        if (__result == null || __args == null || __args.Length < 2 ||
+            string.Equals(Convert.ToString(__args[0]), "player", StringComparison.Ordinal))
+            return;
         try
         {
             ApplyResearchProfileToSet(__result, Convert.ToInt32(__args[1]));
