@@ -1899,6 +1899,264 @@ public sealed class VVEAirWingsMod : Mod
         return true;
     }
 
+    // Udar and Burya fire once per second at each aircraft passing over their side.
+    // The configured percentages are per shot; a miss leaves the flight untouched.
+    private static bool TryVehicleAntiAirShot(object show, object flight, int now, PlaneInfo customInfo)
+    {
+        if (!EnableVehicleAntiAir || show == null || flight == null)
+            return false;
+
+        try
+        {
+            int kind = Convert.ToInt32(Read(flight, "kind"));
+            if (kind == 4) return false; // Already crashing.
+
+            object battlefield = Read(flight, "field");
+            if (battlefield == null) return false;
+
+            bool mineSide = Convert.ToBoolean(Read(flight, "mineSide") ?? false);
+            var sideMethod = FindMethod(show.GetType(), "Side", 1);
+            var gunsMethod = FindMethod(show.GetType(), "Guns", 2);
+            if (sideMethod == null || gunsMethod == null) return false;
+
+            var defenders = sideMethod.Invoke(show, new object[] { !mineSide }) as IEnumerable;
+            if (defenders == null) return false;
+
+            string aircraftKey = customInfo?.Key;
+            if (string.IsNullOrEmpty(aircraftKey))
+            {
+                int role = Convert.ToInt32(Read(flight, "role"));
+                aircraftKey = role switch
+                {
+                    0 => "HOR_Plane_Fighter", // F-45
+                    1 => "HOR_Plane_CAS",     // A-20
+                    2 => "HOR_Plane_Bomber",  // B-6
+                    _ => null
+                };
+            }
+            if (string.IsNullOrEmpty(aircraftKey)) return false;
+
+            bool b6DroppingBombs = IsB6BombingNow(flight, aircraftKey);
+            foreach (object shooter in defenders)
+            {
+                if (shooter == null) continue;
+                object def = Read(shooter, "def");
+                string vehicleDefName = Convert.ToString(Read(def, "defName"));
+                bool udar = vehicleDefName == "VVE_Udar";
+                bool burya = vehicleDefName == "VVE_Burya";
+                if (!udar && !burya) continue;
+
+                VehicleAAShooterState timer = VehicleAAShooterTimers.GetValue(
+                    shooter, _ => new VehicleAAShooterState());
+                if (now < timer.NextAttemptTick) continue;
+                timer.NextAttemptTick = now + 60; // One shot attempt per vehicle per second.
+
+                if (!VehicleAAChance(udar ? "VVE_Udar" : "VVE_Burya",
+                                    aircraftKey, out float minChance, out float maxChance))
+                    continue;
+
+                float chance = Rand.Range(minChance, maxChance) / 100f;
+                if (b6DroppingBombs)
+                    chance = Mathf.Min(0.95f, chance + 0.07f); // +7 percentage points during the bomb run.
+
+                PlayVehicleAAShot(show, shooter, udar);
+                if (!Rand.Chance(chance)) continue;
+
+                string previousKey = activeVehicleAAShotKey;
+                try
+                {
+                    activeVehicleAAShotKey = aircraftKey;
+                    gunsMethod.Invoke(show, new object[] { flight, now });
+                }
+                finally
+                {
+                    activeVehicleAAShotKey = previousKey;
+                }
+
+                Log.Message("[VVE Air Wings] " + (udar ? "Udar" : "Burya") +
+                            " shot down " + aircraftKey + " with a " +
+                            (chance * 100f).ToString("0") + "% hit chance.");
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Udar/Burya anti-air attempt failed: " + ex);
+        }
+
+        return false;
+    }
+
+    private static bool VehicleAAChance(string vehicle, string aircraft, out float min, out float max)
+    {
+        min = max = 0f;
+        bool udar = vehicle == "VVE_Udar";
+
+        if (udar)
+        {
+            switch (aircraft)
+            {
+                case "VVE_Warbird": min = 15f; max = 20f; return true;
+                case "VVE_Smuggler": min = 15f; max = 25f; return true;
+                case "VVE_Mosquito": min = 15f; max = 20f; return true;
+                case "VVE_Louie": min = 10f; max = 20f; return true;
+                case "VVE_Cherokee": min = 15f; max = 30f; return true;
+                case "HOR_Plane_Fighter":
+                case "HOR_Plane_CAS": min = 5f; max = 10f; return true;
+                case "HOR_Plane_Bomber": min = 1f; max = 5f; return true;
+            }
+        }
+        else if (vehicle == "VVE_Burya")
+        {
+            switch (aircraft)
+            {
+                case "VVE_Warbird": min = 30f; max = 50f; return true;
+                case "VVE_Smuggler": min = 35f; max = 60f; return true;
+                case "VVE_Mosquito": min = 30f; max = 55f; return true;
+                case "VVE_Louie": min = 25f; max = 55f; return true;
+                case "VVE_Cherokee": min = 35f; max = 65f; return true;
+                case "HOR_Plane_Fighter":
+                case "HOR_Plane_CAS": min = 10f; max = 15f; return true;
+                case "HOR_Plane_Bomber": min = 2f; max = 5f; return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsB6BombingNow(object flight, string aircraftKey)
+    {
+        if (aircraftKey != "HOR_Plane_Bomber" ||
+            Convert.ToInt32(Read(flight, "kind")) != 2)
+            return false;
+
+        var drops = Read(flight, "drops") as IList;
+        int next = Convert.ToInt32(Read(flight, "next") ?? 0);
+        if (drops == null || next < 0 || next >= drops.Count) return false;
+
+        try
+        {
+            Vector3 pos = (Vector3)Read(flight, "pos");
+            Vector3 dir = (Vector3)Read(flight, "dir");
+            Vector3 nextDrop = (Vector3)drops[next];
+            return Vector3.Dot(nextDrop - pos, dir) <= 45f;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void PlayVehicleAAShot(object show, object shooter, bool udar)
+    {
+        try
+        {
+            string soundName = udar ? "VVE_Shot_MortarCannonSound" : "RocketswarmLauncher_Fire";
+            SoundDef sound = DefDatabase<SoundDef>.GetNamedSilentFail(soundName);
+            if (sound == null)
+                sound = GetStaticMember(show.GetType(), "FlakBang") as SoundDef;
+
+            object position = Read(shooter, "Position");
+            var play = FindMethod(show.GetType(), "Play", 3);
+            if (sound != null && position is IntVec3 cell && play != null)
+                play.Invoke(show, new object[] { sound, cell, 0.75f });
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Could not play Udar/Burya anti-air sound: " + ex.Message);
+        }
+    }
+
+    // HoR normally removes a random plane from the first wing with the same role.
+    // For a VVE aircraft, remove the exact model that was actually shot down.
+    private static bool VehicleAALosePlanePrefix(object[] __args)
+    {
+        string exactAircraft = activeVehicleAAShotKey;
+        if (string.IsNullOrEmpty(exactAircraft) ||
+            !exactAircraft.StartsWith("VVE_", StringComparison.Ordinal))
+            return true;
+
+        try
+        {
+            if (__args == null || __args.Length < 4) return true;
+            object world = __args[0];
+            int nation = Convert.ToInt32(__args[1]);
+            int region = Convert.ToInt32(__args[2]);
+            int role = Convert.ToInt32(__args[3]);
+
+            var airType = FindType("HOR.Air");
+            var overMethod = FindMethod(airType, "Over", 2);
+            var friendsMethod = FindMethod(airType, "Friends", 3);
+            if (world == null || overMethod == null || friendsMethod == null) return true;
+
+            var wings = overMethod.Invoke(null, new object[] { world, region }) as IEnumerable;
+            if (wings == null) return false;
+
+            var candidates = new List<object>();
+            foreach (object wing in wings)
+            {
+                if (wing == null ||
+                    Convert.ToInt32(Read(wing, "role")) != role ||
+                    Convert.ToInt32(Read(wing, "Count") ?? 0) <= 0)
+                    continue;
+
+                int wingNation = Convert.ToInt32(Read(wing, "nation"));
+                bool friends = Convert.ToBoolean(friendsMethod.Invoke(null,
+                    new object[] { world, wingNation, nation }));
+                if (!friends) continue;
+
+                var planes = Read(wing, "planes") as IDictionary;
+                if (planes != null && planes.Contains(exactAircraft) &&
+                    Convert.ToInt32(planes[exactAircraft]) > 0)
+                    candidates.Add(wing);
+            }
+
+            object selected = candidates
+                .OrderByDescending(w => Convert.ToInt32(Read(w, "nation")) == nation)
+                .ThenByDescending(w => Convert.ToInt32(Read(w, "Count") ?? 0))
+                .FirstOrDefault();
+
+            if (selected == null) return false;
+
+            var selectedPlanes = Read(selected, "planes") as IDictionary;
+            int remaining = Convert.ToInt32(selectedPlanes[exactAircraft]) - 1;
+            if (remaining <= 0) selectedPlanes.Remove(exactAircraft);
+            else selectedPlanes[exactAircraft] = remaining;
+
+            Write(selected, "losses", Convert.ToInt32(Read(selected, "losses") ?? 0) + 1);
+
+            object player = Read(world, "Player");
+            if (player != null)
+            {
+                int playerId = Convert.ToInt32(Read(player, "Id"));
+                int wingNation = Convert.ToInt32(Read(selected, "nation"));
+                if (wingNation == playerId)
+                    IncrementStaticInt(airType, "lostToday");
+                else
+                {
+                    var atWar = FindMethod(world.GetType(), "AtWar", 2);
+                    if (atWar != null && Convert.ToBoolean(atWar.Invoke(world, new object[] { wingNation, playerId })))
+                        IncrementStaticInt(airType, "killedToday");
+                }
+            }
+
+            airType?.GetMethod("Invalidate", StaticFlags)?.Invoke(null, null);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Exact VVE aircraft loss handling failed: " + ex);
+            return true;
+        }
+    }
+
+    private static void IncrementStaticInt(Type type, string fieldName)
+    {
+        var field = type?.GetField(fieldName, StaticFlags);
+        if (field == null) return;
+        field.SetValue(null, Convert.ToInt32(field.GetValue(null)) + 1);
+    }
+
     // Bombing drops in native HoR are emitted in a while-loop as soon as the
     // plane crosses all drop points. Pause the aircraft after each single drop
     // so the next bomb is released only after that model's configured interval.
