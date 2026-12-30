@@ -5,7 +5,7 @@
   <packageId>timurniz4mov.heartsofrimworld.vveairwings</packageId>
   <modVersion>1.3.0</modVersion>
   <supportedVersions><li>1.7</li></supportedVersions>
-  <description>Integrates Warbird, Smuggler, Mosquito, Louie and Cherokee from Vanilla Vehicles Expanded into Hearts of RimWorld strategic air wings. They are produced as regular VVE vehicles in Production > Vehicles. The original F-45, A-20 and B-6 aviation roles remain unchanged. Battle flights use VVE and Tier 3 textures. VVE bombing rearm times are model-specific; Warbird has slightly reduced strafing and dogfight fire. Combat flights use native VVE and Tier 3 aircraft textures; VVE bombing rearm times are model-specific, and Warbird has slightly reduced strafing power.</description>
+  <description>Integrates the five existing VVE aircraft into Hearts of RimWorld strategic air wings. Combat flights use HoR's native VVE PlaneLook factory, actual vehicle textures, paint masks and model proportions. Warbird is a slightly weaker fighter; Smuggler, Mosquito, Louie and Cherokee use individual bombing sortie cooldowns of 2.0, 1.5, 1.2 and 1.0 seconds. Native F-45, A-20 and B-6 remain available and retain their normal timings.</description>
   <modDependencies>
     <li><packageId>brrainz.harmony</packageId><displayName>Harmony</displayName></li>
     <li><packageId>SmashPhil.VehicleFramework</packageId><displayName>Vehicle Framework</displayName></li>
