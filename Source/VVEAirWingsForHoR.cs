@@ -108,7 +108,6 @@ public sealed class VVEAirWingsMod : Mod
             var airBattle = FindType("HOR.AirBattle");
             PatchPostfixAny(harmony, airBattle, "Sync", nameof(AirBattleSyncPostfix), 3);
             PatchPostfixAny(harmony, airBattle, "Tick", nameof(AirBattleTickPostfix), 3);
-            PatchPrefixAny(harmony, airBattle, "Gap", nameof(AirGapPrefix), 1, typeof(int));
 
             Log.Message("[VVE Air Wings] Installed. VVE aircraft use the native Vehicle production category; HoR's original F-45, A-20 and B-6 roles are unchanged.");
         }
@@ -697,7 +696,11 @@ public sealed class VVEAirWingsMod : Mod
                         ReduceWarbirdStrafe(flight);
 
                     if (plane != null)
+                    {
                         Write(plane, "ready", now + runtime.CooldownTicks);
+                        SetAirSideNext(show, Convert.ToInt32(Read(flight, "nation")),
+                            Convert.ToBoolean(Read(flight, "mineSide")), now + runtime.CooldownTicks);
+                    }
                 }
 
                 AppliedBattleFlights.Add(flight, new object());
@@ -706,6 +709,20 @@ public sealed class VVEAirWingsMod : Mod
         catch (Exception ex)
         {
             Log.Warning("[VVE Air Wings] Battle visual/timing patch skipped: " + ex.Message);
+        }
+    }
+
+    private static void SetAirSideNext(object show, int nation, bool mineSide, int nextTick)
+    {
+        var sides = Read(show, "sides") as IEnumerable;
+        if (sides == null) return;
+        foreach (var side in sides)
+        {
+            if (side == null) continue;
+            if (Convert.ToInt32(Read(side, "nation")) != nation) continue;
+            if (Convert.ToBoolean(Read(side, "mineSide")) != mineSide) continue;
+            Write(side, "next", nextTick);
+            return;
         }
     }
 
