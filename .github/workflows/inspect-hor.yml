@@ -49,7 +49,7 @@ jobs:
           $modRoot = Split-Path -Parent (Split-Path -Parent "$env:HOR_DLL")
           $about = Get-ChildItem "$env:RUNNER_TEMP" -Recurse -File -Filter About.xml -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match '3833698946' } | Select-Object -First 1
-          if ($about) { $modRoot = $about.Directory.FullName }
+          if ($about) { $modRoot = $about.Directory.Parent.FullName }
           Write-Host "Workshop mod root: $modRoot"
           $out = "$env:RUNNER_TEMP/hor-mod-data"
           New-Item -ItemType Directory -Force $out | Out-Null
