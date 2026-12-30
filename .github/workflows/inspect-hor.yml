@@ -83,6 +83,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: hor-inspection
-          path: ${{ runner.temp }}/hor-inspection.zip
+          path: |
+            ${{ runner.temp }}/hor-inspection.zip
+            ${{ runner.temp }}/hor-mod-data.zip
           if-no-files-found: error
           retention-days: 7
