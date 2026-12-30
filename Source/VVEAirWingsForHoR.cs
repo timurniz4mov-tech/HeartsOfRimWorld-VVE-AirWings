@@ -663,6 +663,11 @@ public sealed class VVEAirWingsMod : Mod
             if (look == null) return;
             Write(__result, "look", look);
 
+            // Warbird is also 7% slower during a dogfight pass, not just
+            // during a ground-strike sortie.
+            if (info.Key == "VVE_Warbird" || info.Key == "VVE_Smuggler")
+                Write(__result, "speed", Convert.ToSingle(Read(__result, "speed")) * 0.93f);
+
             FlightBattleModels.Remove(__result);
             FlightBattleModels.Add(__result, new BattlePlaneRuntime
             {
