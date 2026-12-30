@@ -21,13 +21,12 @@ public sealed class VVEAirWingsMod : Mod
     private static Type roleType;
     private static MethodInfo aircraftKeyOf;
     private static MethodInfo aircraftNameOf;
+    private static MethodInfo aircraftIconOf;
     private static Vector2 airfieldScroll;
-    private static readonly ConditionalWeakTable<object, BombQueue> ScheduledBombs = new();
-    [ThreadStatic] private static object activeBombFlight;
-    [ThreadStatic] private static object previousBombFlight;
+    [ThreadStatic] private static object currentWingCardIcon;
+    [ThreadStatic] private static Queue<PlaneInfo> activeWorldMapIconQueue;
     [ThreadStatic] private static BombRunState activeBombState;
     [ThreadStatic] private static BombRunState previousBombState;
-    [ThreadStatic] private static PlaneInfo activeExplosionInfo;
     private static readonly ConditionalWeakTable<object, BattlePlaneRuntime> BattlePlaneModels = new();
     private static readonly ConditionalWeakTable<object, object> AppliedBattleFlights = new();
     private static readonly ConditionalWeakTable<object, BattlePlaneRuntime> FlightBattleModels = new();
@@ -88,7 +87,8 @@ public sealed class VVEAirWingsMod : Mod
             roleType = roleMethod?.ReturnType;
             aircraftKeyOf = FindMethod(aircraft, "KeyOf", 1);
             aircraftNameOf = FindMethod(aircraft, "Name", 1);
-            if (roleType == null || !roleType.IsEnum || aircraftKeyOf == null)
+            aircraftIconOf = FindMethod(aircraft, "Icon", 1);
+            if (roleType == null || !roleType.IsEnum || aircraftKeyOf == null || aircraftIconOf == null)
             {
                 Log.Error("[VVE Air Wings] Could not resolve the original HoR PlaneRole API.");
                 return;
@@ -114,7 +114,8 @@ public sealed class VVEAirWingsMod : Mod
             if (wingCard != null)
             {
                 harmony.Patch(wingCard,
-                    postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WingCardPostfix), StaticFlags)),
+                    prefix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WingCardIconPrefix), StaticFlags)),
+                    postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WingCardIconPostfix), StaticFlags)),
                     transpiler: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WingCardTranspiler), StaticFlags)));
             }
             else
@@ -125,6 +126,46 @@ public sealed class VVEAirWingsMod : Mod
             // HoR builds every visual flight through AirShow.Make, then assigns the
             // real AirBattle.Plane in AirBattle.Sortie. Hook both points so the chosen
             // VVE aircraft supplies its actual native PlaneLook and its own rearm time.
+            var airMap = FindType("HOR.AirMap");
+            var mapWings = FindMethod(airMap, "Wings", 6);
+            var mapPanel = FindMethod(airMap, "Panel", 2);
+            if (mapWings != null)
+            {
+                harmony.Patch(mapWings,
+                    prefix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WorldMapIconPrefix), StaticFlags)),
+                    postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WorldMapIconPostfix), StaticFlags)),
+                    transpiler: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WorldMapIconTranspiler), StaticFlags)));
+            }
+            else Log.Warning("[VVE Air Wings] AirMap.Wings was not found; world-map wing icons remain native.");
+            if (mapPanel != null)
+            {
+                harmony.Patch(mapPanel,
+                    prefix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WorldMapIconPrefix), StaticFlags)),
+                    postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WorldMapIconPostfix), StaticFlags)),
+                    transpiler: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WorldMapIconTranspiler), StaticFlags)));
+            }
+            else Log.Warning("[VVE Air Wings] AirMap.Panel was not found; selected-wing panel icons remain native.");
+
+            var airMap = FindType("HOR.AirMap");
+            var mapWings = FindMethod(airMap, "Wings", 6);
+            var mapPanel = FindMethod(airMap, "Panel", 2);
+            if (mapWings != null)
+            {
+                harmony.Patch(mapWings,
+                    prefix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WorldMapIconPrefix), StaticFlags)),
+                    postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WorldMapIconPostfix), StaticFlags)),
+                    transpiler: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WorldMapIconTranspiler), StaticFlags)));
+            }
+            else Log.Warning("[VVE Air Wings] AirMap.Wings was not found; map base icons may remain native.");
+            if (mapPanel != null)
+            {
+                harmony.Patch(mapPanel,
+                    prefix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WorldMapIconPrefix), StaticFlags)),
+                    postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WorldMapIconPostfix), StaticFlags)),
+                    transpiler: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WorldMapIconTranspiler), StaticFlags)));
+            }
+            else Log.Warning("[VVE Air Wings] AirMap.Panel was not found; selected-wing panel icons may remain native.");
+
             var airBattle = FindType("HOR.AirBattle");
             var airShow = FindType("HOR.AirShow");
             PatchPostfixAny(harmony, airShow, "Make", nameof(AirShowMakePostfix), 5);
@@ -135,7 +176,6 @@ public sealed class VVEAirWingsMod : Mod
             PatchPrefixAny(harmony, airShow, "Step", nameof(AirShowStepPrefix), 2, typeof(void));
             PatchPostfixAny(harmony, airShow, "Step", nameof(AirShowStepPostfix), 2);
             PatchPrefixAny(harmony, airShow, "Boom", nameof(AirShowBoomPrefix), 8, typeof(void));
-            PatchPostfixAny(harmony, airShow, "MapComponentTick", nameof(AirShowMapTickPostfix), 0);
 
             Log.Message("[VVE Air Wings] Installed. VVE aircraft use the native Vehicle production category; HoR's original F-45, A-20 and B-6 roles are unchanged.");
         }
@@ -320,8 +360,10 @@ public sealed class VVEAirWingsMod : Mod
         var codes = instructions.ToList();
         var stockReplacement = typeof(VVEAirWingsMod).GetMethod(nameof(StockKeyForWing), StaticFlags);
         var nameReplacement = typeof(VVEAirWingsMod).GetMethod(nameof(AircraftNameForWing), StaticFlags);
+        var iconReplacement = typeof(VVEAirWingsMod).GetMethod(nameof(WingAircraftIcon), StaticFlags);
         int stockChanged = 0;
         int nameChanged = 0;
+        int iconChanged = 0;
 
         for (int i = 0; i < codes.Count; i++)
         {
@@ -345,12 +387,19 @@ public sealed class VVEAirWingsMod : Mod
                 i += 2;
                 nameChanged++;
             }
+            else if (aircraftIconOf != null && method == aircraftIconOf)
+            {
+                codes[i].operand = iconReplacement;
+                iconChanged++;
+            }
         }
 
         if (stockChanged == 0)
             Log.Warning("[VVE Air Wings] Could not redirect the WingCard stock-key lookup.");
         if (nameChanged == 0)
             Log.Warning("[VVE Air Wings] Could not replace the WingCard aircraft name.");
+        if (iconChanged == 0)
+            Log.Warning("[VVE Air Wings] Could not replace the original WingCard aircraft icon.");
         return codes;
     }
 
@@ -371,22 +420,500 @@ public sealed class VVEAirWingsMod : Mod
         return aircraftNameOf?.Invoke(null, new[] { role }) as string ?? "Aircraft";
     }
 
-    private static void WingCardPostfix(object[] __args)
+    private static void WingCardIconPrefix(object[] __args, out object __state)
+    {
+        __state = currentWingCardIcon;
+        currentWingCardIcon = (__args != null && __args.Length > 3) ? __args[3] : null;
+    }
+
+    private static void WingCardIconPostfix(object __state)
+    {
+        currentWingCardIcon = __state;
+    }
+
+    private static Texture2D WingAircraftIcon(int role)
     {
         try
         {
-            if (__args == null || __args.Length < 4 || __args[0] is not Rect row) return;
-            object wing = __args[3];
-            var info = Info(FirstCustomKey(Read(wing, "planes") as IDictionary));
-            if (info == null) return;
-            Texture2D icon = LoadVehicleIcon(info);
-            if (icon == null || icon == BaseContent.BadTex) return;
-            Widgets.DrawTextureFitted(new Rect(row.x + 6f, row.y + 14f, 76f, 76f), icon, 1f, 1f);
+            var info = Info(FirstCustomKey(Read(currentWingCardIcon, "planes") as IDictionary));
+            if (info != null)
+            {
+                Texture2D selected = LoadVehicleIcon(info);
+                if (selected != null && selected != BaseContent.BadTex)
+                    return selected;
+            }
         }
         catch (Exception ex)
         {
-            Log.Warning("[VVE Air Wings] VVE WingCard image update failed: " + ex.Message);
+            Log.Warning("[VVE Air Wings] WingCard icon substitution failed: " + ex.Message);
         }
+        return OriginalAircraftIcon(role);
+    }
+
+    private static Texture2D OriginalAircraftIcon(int role)
+    {
+        try
+        {
+            object enumRole = Enum.ToObject(roleType, role);
+            return aircraftIconOf?.Invoke(null, new[] { enumRole }) as Texture2D ?? BaseContent.BadTex;
+        }
+        catch
+        {
+            return BaseContent.BadTex;
+        }
+    }
+
+    private static IEnumerable<CodeInstruction> WorldMapIconTranspiler(IEnumerable<CodeInstruction> instructions)
+    {
+        var codes = instructions.ToList();
+        var replacement = typeof(VVEAirWingsMod).GetMethod(nameof(WorldWingAircraftIcon), StaticFlags);
+        int changed = 0;
+        foreach (var code in codes)
+        {
+            if ((code.opcode == OpCodes.Call || code.opcode == OpCodes.Callvirt) &&
+                code.operand is MethodInfo method && method == aircraftIconOf)
+            {
+                code.operand = replacement;
+                changed++;
+            }
+        }
+        if (changed == 0)
+            Log.Warning("[VVE Air Wings] Could not replace Aircraft.Icon calls in an AirMap method.");
+        return codes;
+    }
+
+    private static void WorldMapIconPrefix(object[] __args, MethodBase __originalMethod, out object __state)
+    {
+        __state = activeWorldMapIconQueue;
+        try
+        {
+            if (__originalMethod?.Name == "Wings")
+                activeWorldMapIconQueue = BuildWorldMapWingIconQueue(__args);
+            else if (__originalMethod?.Name == "Panel")
+                activeWorldMapIconQueue = BuildWorldMapPanelIconQueue(__args);
+            else
+                activeWorldMapIconQueue = new Queue<PlaneInfo>();
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Preparing world-map aircraft icons failed: " + ex.Message);
+            activeWorldMapIconQueue = new Queue<PlaneInfo>();
+        }
+    }
+
+    private static void WorldMapIconPostfix(object __state)
+    {
+        activeWorldMapIconQueue = __state as Queue<PlaneInfo>;
+    }
+
+    private static Texture2D WorldWingAircraftIcon(int role)
+    {
+        try
+        {
+            if (activeWorldMapIconQueue != null && activeWorldMapIconQueue.Count > 0)
+            {
+                PlaneInfo info = activeWorldMapIconQueue.Dequeue();
+                if (info != null)
+                {
+                    Texture2D selected = LoadVehicleIcon(info);
+                    if (selected != null && selected != BaseContent.BadTex)
+                        return selected;
+                }
+                return OriginalAircraftIcon(role);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] World-map aircraft icon substitution failed: " + ex.Message);
+        }
+        return OriginalAircraftIcon(role);
+    }
+
+    private static Queue<PlaneInfo> BuildWorldMapPanelIconQueue(object[] args)
+    {
+        var queue = new Queue<PlaneInfo>();
+        if (args == null || args.Length == 0 || args[0] == null) return queue;
+        object world = args[0];
+        var mapType = FindType("HOR.AirMap");
+        var selectedIds = (GetStaticMember(mapType, "selectedWings") as IEnumerable)
+            ?.Cast<object>().Select(Convert.ToInt32).ToList() ?? new List<int>();
+        var wingMethod = FindMethod(world.GetType(), "Wing", 1);
+        if (wingMethod == null) return queue;
+
+        foreach (int id in selectedIds.Take(6))
+        {
+            object wing = wingMethod.Invoke(world, new object[] { id });
+            if (wing != null)
+                queue.Enqueue(Info(FirstCustomKey(Read(wing, "planes") as IDictionary)));
+        }
+        return queue;
+    }
+
+    private static Queue<PlaneInfo> BuildWorldMapWingIconQueue(object[] args)
+    {
+        var queue = new Queue<PlaneInfo>();
+        if (args == null || args.Length < 6 || args[0] == null) return queue;
+
+        object world = args[0];
+        Vector3 facing = (Vector3)args[1];
+        float alt = Convert.ToSingle(args[2]);
+        if (alt > 0.7f) return queue;
+
+        var wings = (Read(world, "airWings") as IEnumerable)?.Cast<object>().ToList();
+        if (wings == null || wings.Count == 0) return queue;
+
+        object player = Read(world, "Player");
+        int me = Convert.ToInt32(Read(player, "Id"));
+        var selectedIds = (GetStaticMember(FindType("HOR.AirMap"), "selectedWings") as IEnumerable)
+            ?.Cast<object>().Select(Convert.ToInt32).ToHashSet() ?? new HashSet<int>();
+
+        Type mapUi = FindType("HOR.MapUI");
+        MethodInfo visibleMethod = FindMethod(mapUi, "Visible", 2);
+        MethodInfo onScreenMethod = FindMethod(mapUi, "OnScreen", 1);
+        Type genWorldUi = FindType("RimWorld.Planet.GenWorldUI");
+        MethodInfo worldToUi = FindMethod(genWorldUi, "WorldToUIPosition", 1);
+        MethodInfo positionMethod = FindMethod(world.GetType(), "Position", 1);
+        MethodInfo atWarMethod = FindMethod(world.GetType(), "AtWar", 2);
+        MethodInfo worldRegionOf = FindMethod(world.GetType(), "RegionOf", 1);
+        MethodInfo regionMethod = FindMethod(world.GetType(), "Region", 1);
+        Type airType = FindType("HOR.Air");
+        MethodInfo flyingMethod = FindMethod(airType, "Flying", 2);
+        MethodInfo regionOfMethod = FindMethod(airType, "RegionOf", 2);
+
+        if (visibleMethod == null || onScreenMethod == null || worldToUi == null ||
+            positionMethod == null || atWarMethod == null || worldRegionOf == null ||
+            regionMethod == null || flyingMethod == null || regionOfMethod == null)
+        {
+            Log.Warning("[VVE Air Wings] Could not resolve all AirMap drawing helpers; preserving native map icons.");
+            return queue;
+        }
+
+        int layer = 0;
+        float scale = alt < 0.3f ? 1f : (alt < 0.55f ? 0.85f : 0.72f);
+        float cardWidth = 64f * scale;
+        float cardHeight = 34f * scale;
+        float offset = alt < 0.25f ? 26f : 20f;
+        var usedRects = args[4] as IEnumerable;
+        var visibleCounts = new Dictionary<int, int>();
+
+        var eligible = wings.Where(g =>
+        {
+            int nation = Convert.ToInt32(Read(g, "nation"));
+            int count = Convert.ToInt32(Read(g, "Count"));
+            return (count > 0 || nation == me) &&
+                   (nation == me || (Convert.ToBoolean(atWarMethod.Invoke(world, new object[] { me, nation })) && alt < 0.5f));
+        }).ToList();
+
+        var groups = eligible.GroupBy(g => new
+        {
+            airbase = Convert.ToInt32(Read(g, "airbase")),
+            nation = Convert.ToInt32(Read(g, "nation")),
+            role = Convert.ToInt32(Read(g, "role"))
+        }).OrderBy(g => g.Key.role);
+
+        foreach (var group in groups)
+        {
+            var list = group.ToList();
+            object wing = list.OrderByDescending(g => selectedIds.Contains(Convert.ToInt32(Read(g, "id"))))
+                .ThenByDescending(g => Convert.ToInt32(Read(g, "Count"))).First();
+
+            int airbase = group.Key.airbase;
+            object position = positionMethod.Invoke(world, new object[] { airbase });
+            if (!(position is Vector3 worldPos) ||
+                !Convert.ToBoolean(visibleMethod.Invoke(null, new object[] { worldPos, facing })))
+                continue;
+
+            Vector2 screenPos = (Vector2)worldToUi.Invoke(null, new object[] { worldPos });
+            if (!Convert.ToBoolean(onScreenMethod.Invoke(null, new object[] { screenPos })))
+                continue;
+
+            int stacked = visibleCounts.TryGetValue(airbase, out var previous) ? previous : 0;
+            visibleCounts[airbase] = stacked + 1;
+
+            Rect rect = new Rect(screenPos.x + 10f + offset + 8f,
+                screenPos.y - offset - 8f + stacked * (cardHeight + 3f),
+                cardWidth, cardHeight);
+
+            for (int i = 0; i < 6; i++)
+            {
+                bool overlap = usedRects != null && usedRects.Cast<object>().OfType<Rect>().Any(existing => existing.Overlaps(rect));
+                if (!overlap) break;
+                rect.y += cardHeight + 3f;
+            }
+
+            queue.Enqueue(Info(FirstCustomKey(Read(wing, "planes") as IDictionary)));
+
+            bool selectedGroup = list.Any(g => selectedIds.Contains(Convert.ToInt32(Read(g, "id"))));
+            if (!selectedGroup) continue;
+
+            foreach (var item in list)
+            {
+                if (!Convert.ToBoolean(flyingMethod.Invoke(null, new[] { world, item })))
+                    continue;
+
+                int regionId = Convert.ToInt32(regionOfMethod.Invoke(null, new[] { world, item }));
+                int baseRegion = Convert.ToInt32(worldRegionOf.Invoke(world, new object[] { airbase }));
+                if (regionId == baseRegion) continue;
+
+                object region = regionMethod.Invoke(world, new object[] { regionId });
+                object centerObj = Read(region, "center");
+                if (!(centerObj is Vector3 center) ||
+                    !Convert.ToBoolean(visibleMethod.Invoke(null, new object[] { center, facing })))
+                    continue;
+
+                queue.Enqueue(Info(FirstCustomKey(Read(item, "planes") as IDictionary)));
+            }
+        }
+
+        return queue;
+    }
+
+    private static void WingCardIconPrefix(object[] __args, out object __state)
+    {
+        __state = currentWingCardIcon;
+        currentWingCardIcon = (__args != null && __args.Length > 3) ? __args[3] : null;
+    }
+
+    private static void WingCardIconPostfix(object __state)
+    {
+        currentWingCardIcon = __state;
+    }
+
+    private static Texture2D WingAircraftIcon(int role)
+    {
+        try
+        {
+            var info = Info(FirstCustomKey(Read(currentWingCardIcon, "planes") as IDictionary));
+            if (info != null)
+            {
+                Texture2D selected = LoadVehicleIcon(info);
+                if (selected != null && selected != BaseContent.BadTex)
+                    return selected;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] WingCard icon substitution failed: " + ex.Message);
+        }
+        return OriginalAircraftIcon(role);
+    }
+
+    private static Texture2D OriginalAircraftIcon(int role)
+    {
+        try
+        {
+            object enumRole = Enum.ToObject(roleType, role);
+            return aircraftIconOf?.Invoke(null, new[] { enumRole }) as Texture2D ?? BaseContent.BadTex;
+        }
+        catch
+        {
+            return BaseContent.BadTex;
+        }
+    }
+
+    private static IEnumerable<CodeInstruction> WorldMapIconTranspiler(IEnumerable<CodeInstruction> instructions)
+    {
+        var codes = instructions.ToList();
+        var replacement = typeof(VVEAirWingsMod).GetMethod(nameof(WorldWingAircraftIcon), StaticFlags);
+        int changed = 0;
+        foreach (var code in codes)
+        {
+            if ((code.opcode == OpCodes.Call || code.opcode == OpCodes.Callvirt) &&
+                code.operand is MethodInfo method && method == aircraftIconOf)
+            {
+                code.operand = replacement;
+                changed++;
+            }
+        }
+        if (changed == 0)
+            Log.Warning("[VVE Air Wings] Could not replace Aircraft.Icon calls in an AirMap method.");
+        return codes;
+    }
+
+    private static void WorldMapIconPrefix(object[] __args, MethodBase __originalMethod, out object __state)
+    {
+        __state = activeWorldMapIconQueue;
+        try
+        {
+            if (__originalMethod?.Name == "Wings")
+                activeWorldMapIconQueue = BuildWorldMapWingIconQueue(__args);
+            else if (__originalMethod?.Name == "Panel")
+                activeWorldMapIconQueue = BuildWorldMapPanelIconQueue(__args);
+            else
+                activeWorldMapIconQueue = new Queue<PlaneInfo>();
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Preparing world-map aircraft icons failed: " + ex.Message);
+            activeWorldMapIconQueue = new Queue<PlaneInfo>();
+        }
+    }
+
+    private static void WorldMapIconPostfix(object __state)
+    {
+        activeWorldMapIconQueue = __state as Queue<PlaneInfo>;
+    }
+
+    private static Texture2D WorldWingAircraftIcon(int role)
+    {
+        try
+        {
+            if (activeWorldMapIconQueue != null && activeWorldMapIconQueue.Count > 0)
+            {
+                PlaneInfo info = activeWorldMapIconQueue.Dequeue();
+                if (info != null)
+                {
+                    Texture2D selected = LoadVehicleIcon(info);
+                    if (selected != null && selected != BaseContent.BadTex)
+                        return selected;
+                }
+                return OriginalAircraftIcon(role);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] World-map aircraft icon substitution failed: " + ex.Message);
+        }
+        return OriginalAircraftIcon(role);
+    }
+
+    private static Queue<PlaneInfo> BuildWorldMapPanelIconQueue(object[] args)
+    {
+        var queue = new Queue<PlaneInfo>();
+        if (args == null || args.Length == 0 || args[0] == null) return queue;
+        object world = args[0];
+        var mapType = FindType("HOR.AirMap");
+        var selectedIds = (GetStaticMember(mapType, "selectedWings") as IEnumerable)
+            ?.Cast<object>().Select(Convert.ToInt32).ToList() ?? new List<int>();
+        var wingMethod = FindMethod(world.GetType(), "Wing", 1);
+        if (wingMethod == null) return queue;
+
+        foreach (int id in selectedIds.Take(6))
+        {
+            object wing = wingMethod.Invoke(world, new object[] { id });
+            if (wing != null)
+                queue.Enqueue(Info(FirstCustomKey(Read(wing, "planes") as IDictionary)));
+        }
+        return queue;
+    }
+
+    private static Queue<PlaneInfo> BuildWorldMapWingIconQueue(object[] args)
+    {
+        var queue = new Queue<PlaneInfo>();
+        if (args == null || args.Length < 6 || args[0] == null) return queue;
+
+        object world = args[0];
+        Vector3 facing = (Vector3)args[1];
+        float alt = Convert.ToSingle(args[2]);
+        if (alt > 0.7f) return queue;
+
+        var wings = (Read(world, "airWings") as IEnumerable)?.Cast<object>().ToList();
+        if (wings == null || wings.Count == 0) return queue;
+
+        object player = Read(world, "Player");
+        int me = Convert.ToInt32(Read(player, "Id"));
+        var selectedIds = (GetStaticMember(FindType("HOR.AirMap"), "selectedWings") as IEnumerable)
+            ?.Cast<object>().Select(Convert.ToInt32).ToHashSet() ?? new HashSet<int>();
+
+        Type mapUi = FindType("HOR.MapUI");
+        MethodInfo visibleMethod = FindMethod(mapUi, "Visible", 2);
+        MethodInfo onScreenMethod = FindMethod(mapUi, "OnScreen", 1);
+        Type genWorldUi = FindType("RimWorld.Planet.GenWorldUI");
+        MethodInfo worldToUi = FindMethod(genWorldUi, "WorldToUIPosition", 1);
+        MethodInfo positionMethod = FindMethod(world.GetType(), "Position", 1);
+        MethodInfo atWarMethod = FindMethod(world.GetType(), "AtWar", 2);
+        MethodInfo worldRegionOf = FindMethod(world.GetType(), "RegionOf", 1);
+        MethodInfo regionMethod = FindMethod(world.GetType(), "Region", 1);
+        Type airType = FindType("HOR.Air");
+        MethodInfo flyingMethod = FindMethod(airType, "Flying", 2);
+        MethodInfo regionOfMethod = FindMethod(airType, "RegionOf", 2);
+
+        if (visibleMethod == null || onScreenMethod == null || worldToUi == null ||
+            positionMethod == null || atWarMethod == null || worldRegionOf == null ||
+            regionMethod == null || flyingMethod == null || regionOfMethod == null)
+        {
+            Log.Warning("[VVE Air Wings] Could not resolve all AirMap drawing helpers; preserving native map icons.");
+            return queue;
+        }
+
+        int layer = 0;
+        float scale = alt < 0.3f ? 1f : (alt < 0.55f ? 0.85f : 0.72f);
+        float cardWidth = 64f * scale;
+        float cardHeight = 34f * scale;
+        float offset = alt < 0.25f ? 26f : 20f;
+        var usedRects = args[4] as IEnumerable;
+        var visibleCounts = new Dictionary<int, int>();
+
+        var eligible = wings.Where(g =>
+        {
+            int nation = Convert.ToInt32(Read(g, "nation"));
+            int count = Convert.ToInt32(Read(g, "Count"));
+            return (count > 0 || nation == me) &&
+                   (nation == me || (Convert.ToBoolean(atWarMethod.Invoke(world, new object[] { me, nation })) && alt < 0.5f));
+        }).ToList();
+
+        var groups = eligible.GroupBy(g => new
+        {
+            airbase = Convert.ToInt32(Read(g, "airbase")),
+            nation = Convert.ToInt32(Read(g, "nation")),
+            role = Convert.ToInt32(Read(g, "role"))
+        }).OrderBy(g => g.Key.role);
+
+        foreach (var group in groups)
+        {
+            var list = group.ToList();
+            object wing = list.OrderByDescending(g => selectedIds.Contains(Convert.ToInt32(Read(g, "id"))))
+                .ThenByDescending(g => Convert.ToInt32(Read(g, "Count"))).First();
+
+            int airbase = group.Key.airbase;
+            object position = positionMethod.Invoke(world, new object[] { airbase });
+            if (!(position is Vector3 worldPos) ||
+                !Convert.ToBoolean(visibleMethod.Invoke(null, new object[] { worldPos, facing })))
+                continue;
+
+            Vector2 screenPos = (Vector2)worldToUi.Invoke(null, new object[] { worldPos });
+            if (!Convert.ToBoolean(onScreenMethod.Invoke(null, new object[] { screenPos })))
+                continue;
+
+            int stacked = visibleCounts.TryGetValue(airbase, out var previous) ? previous : 0;
+            visibleCounts[airbase] = stacked + 1;
+
+            Rect rect = new Rect(screenPos.x + 10f + offset + 8f,
+                screenPos.y - offset - 8f + stacked * (cardHeight + 3f),
+                cardWidth, cardHeight);
+
+            for (int i = 0; i < 6; i++)
+            {
+                bool overlap = usedRects != null && usedRects.Cast<object>().OfType<Rect>().Any(existing => existing.Overlaps(rect));
+                if (!overlap) break;
+                rect.y += cardHeight + 3f;
+            }
+
+            queue.Enqueue(Info(FirstCustomKey(Read(wing, "planes") as IDictionary)));
+
+            bool selectedGroup = list.Any(g => selectedIds.Contains(Convert.ToInt32(Read(g, "id"))));
+            if (!selectedGroup) continue;
+
+            foreach (var item in list)
+            {
+                if (!Convert.ToBoolean(flyingMethod.Invoke(null, new[] { world, item })))
+                    continue;
+
+                int regionId = Convert.ToInt32(regionOfMethod.Invoke(null, new[] { world, item }));
+                int baseRegion = Convert.ToInt32(worldRegionOf.Invoke(world, new object[] { airbase }));
+                if (regionId == baseRegion) continue;
+
+                object region = regionMethod.Invoke(world, new object[] { regionId });
+                object centerObj = Read(region, "center");
+                if (!(centerObj is Vector3 center) ||
+                    !Convert.ToBoolean(visibleMethod.Invoke(null, new object[] { center, facing })))
+                    continue;
+
+                queue.Enqueue(Info(FirstCustomKey(Read(item, "planes") as IDictionary)));
+            }
+        }
+
+        return queue;
     }
 
     private static void DrawVveAircraftRow(Rect area, object nation, object world, object field)
@@ -612,28 +1139,7 @@ public sealed class VVEAirWingsMod : Mod
         public int CooldownTicks;
         public float CruiseSpeed;
         public int LastDropIndex;
-        public int NextBombTick;
-        public int PendingBombs;
         public bool BombingStarted;
-    }
-
-    private sealed class ScheduledBomb
-    {
-        public int DueTick;
-        public IntVec3 Cell;
-        public float Radius;
-        public int Damage;
-        public float Penetration;
-        public object Sound;
-        public string What;
-        public int Side;
-        public PlaneInfo Info;
-        public BombRunState State;
-    }
-
-    private sealed class BombQueue
-    {
-        public readonly List<ScheduledBomb> Items = new();
     }
 
     private static void PatchPostfixAny(Harmony harmony, Type type, string name, string patchName, int parameterCount)
@@ -920,7 +1426,6 @@ public sealed class VVEAirWingsMod : Mod
                         Info = info,
                         CooldownTicks = info.CooldownTicks,
                         CruiseSpeed = speed,
-                        NextBombTick = now,
                         LastDropIndex = Convert.ToInt32(Read(flight, "next"))
                     });
                 }
@@ -963,11 +1468,8 @@ public sealed class VVEAirWingsMod : Mod
     private static void AirShowStepPrefix(object __instance, object __0, int __1)
     {
         previousStepInfo = activeStepInfo;
-        previousBombFlight = activeBombFlight;
         previousBombState = activeBombState;
-
         activeStepInfo = null;
-        activeBombFlight = null;
         activeBombState = null;
 
         if (__0 == null) return;
@@ -978,7 +1480,6 @@ public sealed class VVEAirWingsMod : Mod
         if (!BombRunModels.TryGetValue(__0, out var state) || state?.Info == null)
             return;
 
-        activeBombFlight = __0;
         activeBombState = state;
 
         int kind = Convert.ToInt32(Read(__0, "kind"));
@@ -1028,14 +1529,12 @@ public sealed class VVEAirWingsMod : Mod
         {
             activeStepInfo = previousStepInfo;
             previousStepInfo = null;
-            activeBombFlight = previousBombFlight;
-            previousBombFlight = null;
             activeBombState = previousBombState;
             previousBombState = null;
         }
     }
 
-    private static bool AirShowBoomPrefix(
+    private static void AirShowBoomPrefix(
         object __instance,
         IntVec3 __0,
         ref float __1,
@@ -1048,91 +1547,20 @@ public sealed class VVEAirWingsMod : Mod
     {
         try
         {
-            // This invocation is the delayed detonation of a queued VVE bomb.
-            if (activeExplosionInfo != null)
-            {
-                __1 *= activeExplosionInfo.BlastRadiusFactor;
-                __2 = Math.Max(1, Mathf.RoundToInt(__2 * activeExplosionInfo.BlastDamageFactor));
-                __5 = activeExplosionInfo.Name;
-                __6 = "Bombs";
-                return true;
-            }
+            // Explode immediately at the actual drop cell while the plane is
+            // crossing the target. Never save a delayed impact to detonate after
+            // the aircraft has left the map.
+            PlaneInfo info = activeBombState?.Info ?? activeStepInfo;
+            if (info == null || info.CooldownTicks >= 900) return;
 
-            // A native VVE bomb impact is queued instead of exploding immediately.
-            if (activeBombFlight != null && activeBombState != null &&
-                activeStepInfo != null && activeStepInfo.CooldownTicks < 900)
-            {
-                int kind = Convert.ToInt32(Read(activeBombFlight, "kind"));
-                if (kind == 1 || kind == 2)
-                {
-                    int now = Find.TickManager.TicksGame;
-                    int due = Math.Max(now, activeBombState.NextBombTick);
-                    activeBombState.NextBombTick = due + activeBombState.CooldownTicks;
-                    activeBombState.PendingBombs++;
-
-                    var queue = ScheduledBombs.GetOrCreateValue(__instance);
-                    queue.Items.Add(new ScheduledBomb
-                    {
-                        DueTick = due,
-                        Cell = __0,
-                        Radius = __1,
-                        Damage = __2,
-                        Penetration = __3,
-                        Sound = __4,
-                        What = __6,
-                        Side = __7,
-                        Info = activeStepInfo,
-                        State = activeBombState
-                    });
-                    activeBombState.BombingStarted = true;
-                    __5 = activeStepInfo.Name;
-                    return false;
-                }
-            }
+            __1 *= info.BlastRadiusFactor;
+            __2 = Math.Max(1, Mathf.RoundToInt(__2 * info.BlastDamageFactor));
+            __5 = info.Name;
+            __6 = "Bombs";
         }
         catch (Exception ex)
         {
-            Log.Warning("[VVE Air Wings] Bomb release timing/blast balance skipped: " + ex.Message);
-        }
-        return true;
-    }
-
-    private static void AirShowMapTickPostfix(object __instance)
-    {
-        if (__instance == null || !ScheduledBombs.TryGetValue(__instance, out var queue) ||
-            queue.Items.Count == 0) return;
-
-        try
-        {
-            int now = Find.TickManager.TicksGame;
-            MethodInfo boom = FindMethod(__instance.GetType(), "Boom", 8);
-            if (boom == null) return;
-
-            foreach (var bomb in queue.Items.Where(x => x.DueTick <= now)
-                         .OrderBy(x => x.DueTick).ToList())
-            {
-                queue.Items.Remove(bomb);
-                activeExplosionInfo = bomb.Info;
-                try
-                {
-                    boom.Invoke(__instance, new object[]
-                    {
-                        bomb.Cell, bomb.Radius, bomb.Damage, bomb.Penetration,
-                        bomb.Sound, bomb.Info?.Name, bomb.What ?? "Bombs", bomb.Side
-                    });
-                }
-                finally
-                {
-                    activeExplosionInfo = null;
-                    if (bomb.State != null)
-                        bomb.State.PendingBombs = Math.Max(0, bomb.State.PendingBombs - 1);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            activeExplosionInfo = null;
-            Log.Warning("[VVE Air Wings] Delayed bomb detonation failed: " + ex);
+            Log.Warning("[VVE Air Wings] Immediate VVE bomb blast scaling skipped: " + ex.Message);
         }
     }
 
