@@ -1,0 +1,43 @@
+name: Inspect VVE Tier 3 vehicle defs
+on:
+  push:
+    paths:
+      - ".github/workflows/inspect-vve.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-latest
+    steps:
+      - name: Download SteamCMD
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip' -OutFile "$env:RUNNER_TEMP/steamcmd.zip"
+          Expand-Archive "$env:RUNNER_TEMP/steamcmd.zip" "$env:RUNNER_TEMP/steamcmd" -Force
+      - name: Download VVE Tier 3
+        shell: pwsh
+        run: |
+          $steam = Join-Path $env:RUNNER_TEMP 'steamcmd/steamcmd.exe'
+          $installDir = Join-Path $env:RUNNER_TEMP 'steam'
+          New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+          $proc = Start-Process -FilePath $steam -ArgumentList @('+force_install_dir', $installDir, '+login', 'anonymous', '+workshop_download_item', '294100', '3047892432', '+quit') -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { Write-Warning "SteamCMD returned $($proc.ExitCode)" }
+          $mod = Get-ChildItem $env:RUNNER_TEMP -Recurse -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq '3047892432' } | Select-Object -First 1
+          if (-not $mod) { throw 'VVE Tier 3 workshop download folder not found.' }
+          Write-Host "MOD_ROOT=$($mod.FullName)"
+          $xml = Get-ChildItem $mod.FullName -Recurse -File -Filter *.xml
+          $matches = $xml | Select-String -Pattern 'Udar|Burya|Burja|удар|буря' -CaseSensitive:$false
+          $matches | ForEach-Object { Write-Host "$($_.Path):$($_.LineNumber): $($_.Line.Trim())" }
+          if (-not $matches) { throw 'Could not find Udar/Burya definitions in the downloaded Tier 3 XML.' }
+          $out = Join-Path $env:RUNNER_TEMP 'vve-tier3-inspect'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          foreach ($m in $matches) { Copy-Item $m.Path $out -Force -ErrorAction SilentlyContinue }
+          Copy-Item (Join-Path $mod.FullName 'About/About.xml') $out -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$out/*" -DestinationPath (Join-Path $env:RUNNER_TEMP 'vve-tier3-inspect.zip') -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vve-tier3-inspect
+          path: ${{ runner.temp }}/vve-tier3-inspect.zip
+          if-no-files-found: error
+          retention-days: 7
