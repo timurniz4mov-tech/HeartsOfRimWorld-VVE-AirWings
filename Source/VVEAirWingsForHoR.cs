@@ -32,6 +32,8 @@ public sealed class VVEAirWingsMod : Mod
     private static readonly ConditionalWeakTable<object, BattlePlaneRuntime> FlightBattleModels = new();
     private static readonly ConditionalWeakTable<object, BombRunState> BombRunModels = new();
     private static readonly ConditionalWeakTable<object, object> WarbirdGrantIssued = new();
+    private static readonly ConditionalWeakTable<object, object> FactionResearchMigrated = new();
+    [ThreadStatic] private static bool suppressFactionDefaultPostfix;
     [ThreadStatic] private static PlaneInfo activeStepInfo;
     [ThreadStatic] private static PlaneInfo previousStepInfo;
 
@@ -171,6 +173,28 @@ public sealed class VVEAirWingsMod : Mod
                     prefix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(TechResearchPrefix), StaticFlags)),
                     postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(TechResearchPostfix), StaticFlags)));
             else Log.Warning("[VVE Air Wings] HOR.Tech.Research was not found; Warbird stock will only seed for factions that start with Combat Vehicles.");
+
+            // HoR builds the faction editor's "Known at the start" list in
+            // FactionRules.Default/StartKnown. Patching Nation.known alone does not
+            // change that editor or new-world faction templates.
+            var factionRules = FindType("HOR.FactionRules");
+            var defaultResearch = FindMethod(factionRules, "Default", 1);
+            if (defaultResearch != null)
+                harmony.Patch(defaultResearch, postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(FactionDefaultPostfix), StaticFlags)));
+            else Log.Error("[VVE Air Wings] HOR.FactionRules.Default was not found; faction starting research will remain unchanged.");
+
+            var startKnownResearch = FindMethod(factionRules, "StartKnown", 2);
+            if (startKnownResearch != null)
+                harmony.Patch(startKnownResearch, postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(FactionStartKnownPostfix), StaticFlags)));
+            else Log.Error("[VVE Air Wings] HOR.FactionRules.StartKnown(string, TechLevel) was not found.");
+
+            // Existing saves may already have seeded factions using the old defaults.
+            // Migrate each live Nation once, then enforce the two aviation prerequisites
+            // whenever HoR asks whether a faction knows a research project.
+            var knownResearch = FindMethod(horTech, "Known", 2);
+            if (knownResearch != null)
+                harmony.Patch(knownResearch, prefix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(TechKnownPrefix), StaticFlags)));
+            else Log.Warning("[VVE Air Wings] HOR.Tech.Known was not found; existing factions will only migrate on Seed/CatchUp.");
 
             var airBattle = FindType("HOR.AirBattle");
             var airShow = FindType("HOR.AirShow");
@@ -975,46 +999,224 @@ public sealed class VVEAirWingsMod : Mod
     // Mirror that rule: Industrial factions start with only Basic Vehicles; Spacer+
     // factions start with Basic and Combat Vehicles. All other VVE/HoR aviation
     // projects remain unknown and are researched through their normal prerequisites.
+    // HoR TechLevel values: Industrial=4, Spacer=5, Ultra=6.
+    // Ultra (and higher values normalized by HoR to Ultra) deliberately uses
+    // the same starting research profile as Industrial, not the old Ultra anchors.
+    private static int StartingResearchTier(int rawLevel)
+    {
+        if (rawLevel <= 0) return 4; // unspecified FactionDef.techLevel => Industrial
+        if (rawLevel >= 6) return 4; // Ultra => Industrial starting set
+        if (rawLevel >= 5) return 5; // Spacer => Basic + Combat Vehicles
+        return rawLevel;
+    }
+
+    private static void FactionDefaultPostfix(object[] __args, HashSet<ResearchProjectDef> __result)
+    {
+        if (__result == null || suppressFactionDefaultPostfix) return;
+        try
+        {
+            int rawLevel = (__args != null && __args.Length > 0) ? Convert.ToInt32(__args[0]) : 4;
+
+            if (rawLevel >= 6)
+            {
+                // Reuse HoR's actual Industrial set rather than trying to guess
+                // every non-vehicle research anchor in the much larger Ultra set.
+                var type = FindType("HOR.FactionRules");
+                var method = FindMethod(type, "Default", 1);
+                if (method != null)
+                {
+                    HashSet<ResearchProjectDef> industrial = null;
+                    try
+                    {
+                        suppressFactionDefaultPostfix = true;
+                        object industrialLevel = Enum.ToObject(method.GetParameters()[0].ParameterType, 4);
+                        industrial = method.Invoke(null, new[] { industrialLevel }) as HashSet<ResearchProjectDef>;
+                    }
+                    finally { suppressFactionDefaultPostfix = false; }
+
+                    if (industrial != null)
+                    {
+                        __result.Clear();
+                        __result.UnionWith(industrial);
+                    }
+                }
+            }
+
+            ApplyResearchProfileToSet(__result, rawLevel);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Could not adjust HoR default faction research: " + ex);
+        }
+    }
+
+    private static void FactionStartKnownPostfix(object[] __args, HashSet<ResearchProjectDef> __result)
+    {
+        if (__result == null || __args == null || __args.Length < 2) return;
+        try
+        {
+            ApplyResearchProfileToSet(__result, Convert.ToInt32(__args[1]));
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Could not adjust HoR faction starting research: " + ex.Message);
+        }
+    }
+
+    private static void ApplyResearchProfileToSet(HashSet<ResearchProjectDef> projects, int rawLevel)
+    {
+        if (projects == null) return;
+        int tier = StartingResearchTier(rawLevel);
+        if (tier < 4) return;
+
+        projects.RemoveWhere(r => r == null ||
+            r.defName == "VVE_ComplexVehicles" ||
+            r.defName == "VVE_AerialVehicles");
+
+        EnsureResearchProject(projects, "VVE_BasicVehicles");
+        if (tier == 4)
+            projects.RemoveWhere(r => r != null && r.defName == "VVE_CombatVehicles");
+        else
+            EnsureResearchProject(projects, "VVE_CombatVehicles");
+
+        // Military Aviation must be researched, never granted as starting knowledge.
+        // Remove only its dependent aviation upgrades as well; unrelated research
+        // branches remain exactly as HoR defines them.
+        var aviationNames = AviationResearchBranchNames();
+        projects.RemoveWhere(r => r != null && aviationNames.Contains(r.defName));
+    }
+
+    private static void EnsureResearchProject(HashSet<ResearchProjectDef> projects, string defName)
+    {
+        if (projects == null || projects.Any(r => r != null && r.defName == defName)) return;
+        var research = DefDatabase<ResearchProjectDef>.GetNamedSilentFail(defName);
+        if (research != null) projects.Add(research);
+    }
+
+    private static HashSet<string> AviationResearchBranchNames()
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "HOR_MilitaryAviation",
+            "HOR_StrategicBombing"
+        };
+        var all = DefDatabase<ResearchProjectDef>.AllDefsListForReading;
+        bool changed;
+        do
+        {
+            changed = false;
+            foreach (var project in all)
+            {
+                if (project == null || names.Contains(project.defName)) continue;
+                bool dependsOnAviation =
+                    (project.prerequisites != null && project.prerequisites.Any(p => p != null && names.Contains(p.defName))) ||
+                    (project.hiddenPrerequisites != null && project.hiddenPrerequisites.Any(p => p != null && names.Contains(p.defName)));
+                if (dependsOnAviation)
+                    changed |= names.Add(project.defName);
+            }
+        } while (changed);
+        return names;
+    }
+
     private static void ApplyStartingResearchProfile(object nation)
     {
-        int level = NationTechLevel(nation);
-        if (level < 4) return;
+        if (nation == null) return;
+        int rawLevel = NationTechLevel(nation);
+        int tier = StartingResearchTier(rawLevel);
+        if (tier < 4) return;
 
+        var known = Read(nation, "known") as IList;
+        if (known == null) return;
+
+        RemoveNationResearch(known, "VVE_ComplexVehicles");
+        RemoveNationResearch(known, "VVE_AerialVehicles");
         SetNationKnown(nation, "VVE_BasicVehicles", true);
-        SetNationKnown(nation, "VVE_ComplexVehicles", false);
-        SetNationKnown(nation, "VVE_AerialVehicles", false);
-        SetNationKnown(nation, "HOR_MilitaryAviation", false);
-        SetNationKnown(nation, "HOR_StrategicBombing", false);
 
-        if (level >= 5)
-            SetNationKnown(nation, "VVE_CombatVehicles", true);
-        else
+        if (tier == 4)
             SetNationKnown(nation, "VVE_CombatVehicles", false);
+        else
+            SetNationKnown(nation, "VVE_CombatVehicles", true);
 
-        // Force HoR to rebuild its cached lookup set after the list changes.
+        RemoveAviationResearchFromNation(nation);
         Write(nation, "knownSet", null);
     }
 
-    // Also migrate an already-running save on the next HoR research/catch-up
-    // tick. Previously known aviation projects are kept only when their new
-    // prerequisites are already satisfied; unrelated research is never touched.
+    private static void RemoveNationResearch(IList known, string defName)
+    {
+        if (known == null) return;
+        for (int i = known.Count - 1; i >= 0; i--)
+            if (string.Equals(Convert.ToString(known[i]), defName, StringComparison.Ordinal))
+                known.RemoveAt(i);
+    }
+
+    private static void RemoveAviationResearchFromNation(object nation)
+    {
+        var known = Read(nation, "known") as IList;
+        if (known == null) return;
+        var blocked = AviationResearchBranchNames();
+        for (int i = known.Count - 1; i >= 0; i--)
+        {
+            string name = Convert.ToString(known[i]);
+            if (name != null && blocked.Contains(name))
+                known.RemoveAt(i);
+        }
+    }
+
+    private static void MigrateExistingNationResearch(object nation)
+    {
+        if (nation == null || Convert.ToBoolean(Read(nation, "Player") ?? false)) return;
+        if (FactionResearchMigrated.TryGetValue(nation, out _)) return;
+
+        // Mark before editing, so an exception cannot cause repeated list edits
+        // every time HoR checks a technology during a battle or map redraw.
+        FactionResearchMigrated.Add(nation, new object());
+        ApplyStartingResearchProfile(nation);
+        EnforceFactionResearchRequirements(nation, GetStaticMember(FindType("HOR.HWorld"), "W"));
+    }
+
+    private static bool TechKnownPrefix(object[] __args, ref bool __result)
+    {
+        try
+        {
+            if (__args == null || __args.Length < 2) return true;
+            object nation = __args[0];
+            object project = __args[1];
+            if (nation == null || Convert.ToBoolean(Read(nation, "Player") ?? false) || project == null)
+                return true;
+
+            MigrateExistingNationResearch(nation);
+            string name = Convert.ToString(Read(project, "defName"));
+
+            if (name == "HOR_MilitaryAviation")
+            {
+                bool ready = NationKnows(nation, "TransportPod") &&
+                             NationKnows(nation, "VVE_CombatVehicles");
+                if (!ready) { __result = false; return false; }
+            }
+            else if (name == "HOR_StrategicBombing")
+            {
+                bool ready = NationKnows(nation, "HOR_MilitaryAviation") &&
+                             NationKnows(nation, "VVE_AerialVehicles");
+                if (!ready) { __result = false; return false; }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Faction research migration/check failed: " + ex.Message);
+        }
+        return true;
+    }
+
     private static void EnforceFactionResearchRequirements(object nation, object world)
     {
-        int level = NationTechLevel(nation);
-        if (level >= 4)
-            SetNationKnown(nation, "VVE_BasicVehicles", true);
-        if (level >= 5)
-            SetNationKnown(nation, "VVE_CombatVehicles", true);
+        if (nation == null) return;
 
         bool militaryReady = NationKnows(nation, "TransportPod") &&
                              NationKnows(nation, "VVE_CombatVehicles");
-        if (NationKnows(nation, "HOR_MilitaryAviation") && !militaryReady)
-            SetNationKnown(nation, "HOR_MilitaryAviation", false);
-
-        bool strategicReady = NationKnows(nation, "HOR_MilitaryAviation") &&
-                              NationKnows(nation, "VVE_AerialVehicles");
-        if (NationKnows(nation, "HOR_StrategicBombing") && !strategicReady)
-            SetNationKnown(nation, "HOR_StrategicBombing", false);
+        if (!militaryReady)
+            RemoveAviationResearchFromNation(nation);
+        else if (!NationKnows(nation, "VVE_AerialVehicles"))
+            RemoveNationResearch(Read(nation, "known") as IList, "HOR_StrategicBombing");
 
         Write(nation, "knownSet", null);
         GrantInitialWarbirdsIfReady(nation, world);
