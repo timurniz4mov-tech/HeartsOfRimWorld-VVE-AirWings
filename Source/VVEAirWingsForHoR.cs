@@ -363,7 +363,7 @@ public sealed class VVEAirWingsMod : Mod
             Widgets.Label(new Rect(card.x + 49f, card.y + 2f, card.width - 52f, 17f), info.Name);
             Text.Font = GameFont.Tiny;
             Widgets.Label(new Rect(card.x + 49f, card.y + 18f, card.width - 52f, 14f),
-                info.RoleName + " · " + info.Range.ToString("0") + " плиток");
+                info.RoleName + " · " + info.Range.ToString("0") + " плиток · сила " + info.Power.ToString("P0"));
             Widgets.Label(new Rect(card.x + 49f, card.y + 32f, card.width - 52f, 14f),
                 researched ? "Запас: " + stock + " · в крыльях: " + inWings : "Нужно исследование");
 
@@ -575,7 +575,44 @@ public sealed class VVEAirWingsMod : Mod
                 : info.Key;
             object look = factory.Invoke(null, new object[] { modelName, true });
             if (look == null)
+            {
                 Log.Error("[VVE Air Wings] HoR could not resolve the native VVE sprite for " + modelName + ".");
+                return null;
+            }
+
+            // HoR's Vve factory finds the exact VVE texture and paint mask, but
+            // leaves w/h unset. Use the actual vehicle graphic drawSize so each
+            // aircraft keeps the proportions authored by VVE/Tier 3.
+            object def = Read(look, "def");
+            object graphic = Read(def, "graphicData");
+            object rawSize = Read(graphic, "drawSize");
+            float width = 1f;
+            float height = 1f;
+            if (rawSize is Vector2 drawSize && drawSize.x > 0f && drawSize.y > 0f)
+            {
+                float largest = Math.Max(drawSize.x, drawSize.y);
+                float target = info.Role == 0 ? 17f : info.Role == 2 ? 22f : 16f;
+                width = target * drawSize.x / largest;
+                height = target * drawSize.y / largest;
+            }
+            else
+            {
+                object textureName = Read(look, "tex");
+                var texture = ContentFinder<Texture2D>.Get(Convert.ToString(textureName), false);
+                if (texture != null && texture.height > 0)
+                {
+                    float aspect = (float)texture.width / texture.height;
+                    width = aspect >= 1f ? 16f : 16f * aspect;
+                    height = aspect >= 1f ? 16f / aspect : 16f;
+                }
+            }
+
+            Write(look, "w", width);
+            Write(look, "h", height);
+            bool helicopter = info.Key == "VVE_Mosquito" ||
+                              info.Key == "VVE_Louie" ||
+                              info.Key == "VVE_Cherokee";
+            Write(look, "chopper", helicopter);
             return look;
         }
         catch (Exception ex)
