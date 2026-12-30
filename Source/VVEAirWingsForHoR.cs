@@ -626,13 +626,19 @@ public sealed class VVEAirWingsMod : Mod
     {
         try
         {
-            if (__result == null || __args == null || __args.Length < 3) return;
+            if (__result == null || __args == null || __args.Length < 5) return;
+
+            // Ordinary attack flights get their exact model after HoR assigns the
+            // concrete AirBattle.Plane. Here only resolve dogfight passes, which
+            // have no AirBattle.Plane reference at all.
+            int kind = Convert.ToInt32(__args[4]);
+            if (kind != 3) return; // HOR.AirShow.Kind.Pass
+
             object world = __args[0];
             int nation = Convert.ToInt32(__args[1]);
             int role = Convert.ToInt32(__args[2]);
             int region = Convert.ToInt32(Read(__instance, "skyRegion") ?? -1);
 
-            // This also covers dogfight visuals, whose flights have no AirBattle.Plane.
             string key = PickBattleAircraft(world, nation, region, role);
             PlaneInfo info = Info(key);
             if (info == null) return;
@@ -650,7 +656,7 @@ public sealed class VVEAirWingsMod : Mod
         }
         catch (Exception ex)
         {
-            Log.Warning("[VVE Air Wings] AirShow.Make aircraft visual mapping failed: " + ex);
+            Log.Warning("[VVE Air Wings] Dogfight aircraft visual mapping failed: " + ex);
         }
     }
 
