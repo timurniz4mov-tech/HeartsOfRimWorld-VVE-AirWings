@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Patch>
+  <!-- Keep HoR's existing TransportPod requirement and add VVE Combat Vehicles. -->
+  <Operation Class="PatchOperationAdd">
+    <xpath>Defs/ResearchProjectDef[defName="HOR_MilitaryAviation"]/prerequisites</xpath>
+    <value>
+      <li>VVE_CombatVehicles</li>
+    </value>
+  </Operation>
+
+  <!-- Keep HoR Military Aviation as a prerequisite and add VVE Aerial Vehicles. -->
+  <Operation Class="PatchOperationAdd">
+    <xpath>Defs/ResearchProjectDef[defName="HOR_StrategicBombing"]/prerequisites</xpath>
+    <value>
+      <li>VVE_AerialVehicles</li>
+    </value>
+  </Operation>
+</Patch>
