@@ -31,6 +31,7 @@ public sealed class VVEAirWingsMod : Mod
     private static readonly ConditionalWeakTable<object, object> AppliedBattleFlights = new();
     private static readonly ConditionalWeakTable<object, BattlePlaneRuntime> FlightBattleModels = new();
     private static readonly ConditionalWeakTable<object, BombRunState> BombRunModels = new();
+    private static readonly ConditionalWeakTable<object, object> WarbirdGrantIssued = new();
     [ThreadStatic] private static PlaneInfo activeStepInfo;
     [ThreadStatic] private static PlaneInfo previousStepInfo;
 
@@ -145,6 +146,31 @@ public sealed class VVEAirWingsMod : Mod
                     transpiler: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(WorldMapIconTranspiler), StaticFlags)));
             }
             else Log.Warning("[VVE Air Wings] AirMap.Panel was not found; selected-wing panel icons remain native.");
+
+            // Country research in HoR is stored in Nation.known, not in the
+            // player's local ResearchManager. Adjust each newly seeded nation
+            // once, and detect when the AI actually completes Combat Vehicles.
+            var horTech = FindType("HOR.Tech");
+            var seedMethod = FindMethod(horTech, "Seed", 2);
+            if (seedMethod != null)
+            {
+                harmony.Patch(seedMethod,
+                    prefix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(TechSeedPrefix), StaticFlags)),
+                    postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(TechSeedPostfix), StaticFlags)));
+            }
+            else Log.Warning("[VVE Air Wings] HOR.Tech.Seed was not found; starting vehicle research profile was not applied.");
+
+            var catchUpMethod = FindMethod(horTech, "CatchUp", 2);
+            if (catchUpMethod != null)
+                harmony.Patch(catchUpMethod, postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(TechCatchUpPostfix), StaticFlags)));
+            else Log.Warning("[VVE Air Wings] HOR.Tech.CatchUp was not found; later tech-age aircraft stock grants may be delayed.");
+
+            var researchMethod = FindMethod(horTech, "Research", 2);
+            if (researchMethod != null)
+                harmony.Patch(researchMethod,
+                    prefix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(TechResearchPrefix), StaticFlags)),
+                    postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(TechResearchPostfix), StaticFlags)));
+            else Log.Warning("[VVE Air Wings] HOR.Tech.Research was not found; Warbird stock will only seed for factions that start with Combat Vehicles.");
 
             var airBattle = FindType("HOR.AirBattle");
             var airShow = FindType("HOR.AirShow");
@@ -871,6 +897,162 @@ public sealed class VVEAirWingsMod : Mod
         public float CruiseSpeed;
         public int LastDropIndex;
         public bool BombingStarted;
+    }
+
+    private static void TechSeedPrefix(object[] __args, out bool __state)
+    {
+        __state = true;
+        try
+        {
+            object nation = __args != null && __args.Length > 1 ? __args[1] : null;
+            __state = nation == null || Convert.ToBoolean(Read(nation, "techSeeded") ?? false);
+        }
+        catch { __state = true; }
+    }
+
+    private static void TechSeedPostfix(object[] __args, bool __state)
+    {
+        if (__state || __args == null || __args.Length < 2) return;
+        try
+        {
+            object nation = __args[1];
+            if (nation == null || Convert.ToBoolean(Read(nation, "Player") ?? false) ||
+                !Convert.ToBoolean(Read(nation, "techSeeded") ?? false))
+                return;
+
+            ApplyStartingResearchProfile(nation);
+            GrantInitialWarbirdsIfReady(nation, __args[0]);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Initial nation research profile failed: " + ex);
+        }
+    }
+
+    private static void TechCatchUpPostfix(object[] __args)
+    {
+        try
+        {
+            object nation = __args != null && __args.Length > 1 ? __args[1] : null;
+            if (nation != null && !Convert.ToBoolean(Read(nation, "Player") ?? false))
+                GrantInitialWarbirdsIfReady(nation, __args[0]);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Warbird grant after nation tech catch-up failed: " + ex.Message);
+        }
+    }
+
+    private static void TechResearchPrefix(object[] __args, out string __state)
+    {
+        __state = null;
+        try
+        {
+            object nation = __args != null && __args.Length > 1 ? __args[1] : null;
+            __state = Convert.ToString(Read(nation, "researching"));
+        }
+        catch { __state = null; }
+    }
+
+    private static void TechResearchPostfix(object[] __args, string __state)
+    {
+        try
+        {
+            if (__args == null || __args.Length < 2 || string.IsNullOrEmpty(__state)) return;
+            object nation = __args[1];
+            if (nation == null || Convert.ToBoolean(Read(nation, "Player") ?? false)) return;
+            if (__state == "VVE_CombatVehicles" && NationKnows(nation, "VVE_CombatVehicles"))
+                GrantInitialWarbirdsIfReady(nation, __args[0]);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Warbird grant after completed research failed: " + ex.Message);
+        }
+    }
+
+    // HoR treats factions with an unspecified FactionDef.techLevel as Industrial.
+    // Mirror that rule: Industrial factions start with only Basic Vehicles; Spacer+
+    // factions start with Basic and Combat Vehicles. All other VVE/HoR aviation
+    // projects remain unknown and are researched through their normal prerequisites.
+    private static void ApplyStartingResearchProfile(object nation)
+    {
+        int level = NationTechLevel(nation);
+        if (level < 4) return;
+
+        SetNationKnown(nation, "VVE_BasicVehicles", true);
+        SetNationKnown(nation, "VVE_ComplexVehicles", false);
+        SetNationKnown(nation, "VVE_AerialVehicles", false);
+        SetNationKnown(nation, "HOR_MilitaryAviation", false);
+        SetNationKnown(nation, "HOR_StrategicBombing", false);
+
+        if (level >= 5)
+            SetNationKnown(nation, "VVE_CombatVehicles", true);
+        else
+            SetNationKnown(nation, "VVE_CombatVehicles", false);
+
+        // Force HoR to rebuild its cached lookup set after the list changes.
+        Write(nation, "knownSet", null);
+    }
+
+    private static int NationTechLevel(object nation)
+    {
+        try
+        {
+            var army = FindType("HOR.Army");
+            var method = FindMethod(army, "Tech", 1);
+            if (method != null)
+                return Convert.ToInt32(method.Invoke(null, new[] { nation }));
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Could not read HoR faction tech level; defaulting to Industrial: " + ex.Message);
+        }
+        return 4;
+    }
+
+    private static bool NationKnows(object nation, string researchDefName)
+    {
+        var known = Read(nation, "known") as IList;
+        return known != null && known.Contains(researchDefName);
+    }
+
+    private static void SetNationKnown(object nation, string researchDefName, bool knownValue)
+    {
+        var known = Read(nation, "known") as IList;
+        if (known == null) return;
+
+        bool contains = known.Contains(researchDefName);
+        if (knownValue && !contains)
+            known.Add(researchDefName);
+        else if (!knownValue && contains)
+            known.Remove(researchDefName);
+    }
+
+    // The first country in a strategy campaign to unlock Combat Vehicles receives
+    // a small initial VVE fighter force. It is granted once per live nation and is
+    // skipped if the country already has Warbirds in stock or in an air wing.
+    private static void GrantInitialWarbirdsIfReady(object nation, object world)
+    {
+        if (nation == null || Convert.ToBoolean(Read(nation, "Player") ?? false) ||
+            !NationKnows(nation, "VVE_CombatVehicles"))
+            return;
+
+        if (WarbirdGrantIssued.TryGetValue(nation, out _)) return;
+
+        int existing = Stock(nation, "VVE_Warbird");
+        if (world != null)
+            existing += CountInWings(world, nation, "VVE_Warbird");
+        if (existing > 0)
+        {
+            WarbirdGrantIssued.Add(nation, new object());
+            return;
+        }
+
+        int count = Rand.RangeInclusive(1, 5);
+        AddStock(nation, "VVE_Warbird", count);
+        WarbirdGrantIssued.Add(nation, new object());
+        Log.Message("[VVE Air Wings] " + Convert.ToString(Read(nation, "Name")) +
+            " unlocked VVE Combat Vehicles and received " + count + " Warbirds.");
     }
 
     private static void PatchPostfixAny(Harmony harmony, Type type, string name, string patchName, int parameterCount)
