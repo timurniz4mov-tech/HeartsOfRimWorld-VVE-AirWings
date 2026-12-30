@@ -33,6 +33,8 @@ public sealed class VVEAirWingsMod : Mod
     private static readonly ConditionalWeakTable<object, BombRunState> BombRunModels = new();
     private static readonly ConditionalWeakTable<object, object> WarbirdGrantIssued = new();
     private static readonly ConditionalWeakTable<object, object> FactionResearchMigrated = new();
+    // HoR.Air.Setup/Day seeds vanilla F-45/A-20/B-6 wings for every Industrial
+    // faction. Normalize those wings against HoR + VVE research after each air tick.
     [ThreadStatic] private static bool suppressFactionDefaultPostfix;
     [ThreadStatic] private static PlaneInfo activeStepInfo;
     [ThreadStatic] private static PlaneInfo previousStepInfo;
@@ -100,6 +102,9 @@ public sealed class VVEAirWingsMod : Mod
             PatchPrefix(harmony, air, "Refill", nameof(RefillPrefix), 3);
             PatchPostfix(harmony, air, "Range", nameof(AirRangePostfix), 1, typeof(float));
             PatchPostfix(harmony, air, "Power", nameof(AirPowerPostfix), 1, typeof(float));
+            // HoR seeds map aircraft independently of the faction research tree.
+            // Filter these startup wings/stocks after Air.Day has completed Setup/Boost.
+            PatchPostfix(harmony, air, "Day", nameof(AirDayPostfix), 1, typeof(void));
 
             var airfieldView = FindMethod(nationTab, "AirfieldView", 4);
             if (airfieldView != null)
@@ -945,7 +950,8 @@ public sealed class VVEAirWingsMod : Mod
                 return;
 
             ApplyStartingResearchProfile(nation);
-            GrantInitialWarbirdsIfReady(nation, __args[0]);
+            EnforceFactionResearchRequirements(nation, __args[0]);
+            SynchronizeNationAircraftCore(nation, __args[0]);
         }
         catch (Exception ex)
         {
@@ -959,7 +965,7 @@ public sealed class VVEAirWingsMod : Mod
         {
             object nation = __args != null && __args.Length > 1 ? __args[1] : null;
             if (nation != null && !Convert.ToBoolean(Read(nation, "Player") ?? false))
-                EnforceFactionResearchRequirements(nation, __args[0]);
+                SynchronizeNationAircraft(nation, __args[0]);
         }
         catch (Exception ex)
         {
@@ -986,6 +992,7 @@ public sealed class VVEAirWingsMod : Mod
             object nation = __args[1];
             if (nation == null || Convert.ToBoolean(Read(nation, "Player") ?? false)) return;
             EnforceFactionResearchRequirements(nation, __args[0]);
+            SynchronizeNationAircraftCore(nation, __args[0]);
             if (__state == "VVE_CombatVehicles" && NationKnows(nation, "VVE_CombatVehicles"))
                 GrantInitialWarbirdsIfReady(nation, __args[0]);
         }
@@ -1173,7 +1180,9 @@ public sealed class VVEAirWingsMod : Mod
         // every time HoR checks a technology during a battle or map redraw.
         FactionResearchMigrated.Add(nation, new object());
         ApplyStartingResearchProfile(nation);
-        EnforceFactionResearchRequirements(nation, GetStaticMember(FindType("HOR.HWorld"), "W"));
+        object world = GetStaticMember(FindType("HOR.HWorld"), "W");
+        EnforceFactionResearchRequirements(nation, world);
+        SynchronizeNationAircraftCore(nation, world);
     }
 
     private static bool TechKnownPrefix(object[] __args, ref bool __result)
@@ -1207,6 +1216,208 @@ public sealed class VVEAirWingsMod : Mod
             Log.Warning("[VVE Air Wings] Faction research migration/check failed: " + ex.Message);
         }
         return true;
+    }
+
+    // HoR's Air.Setup gives default Fighter/CAS/Bomber wings to all factions
+    // at Industrial tech, without checking HOR_MilitaryAviation. That is why a
+    // faction can show only Basic Vehicles in its research tree and still have
+    // F-45/A-20 icons on the world map. Reconcile the actual stock and wings
+    // against the research list after each air tick and after research changes.
+    private static void AirDayPostfix(object[] __args)
+    {
+        try
+        {
+            object world = __args != null && __args.Length > 0 ? __args[0] : null;
+            var nations = Read(world, "nations") as IEnumerable;
+            if (world == null || nations == null) return;
+
+            foreach (object nation in nations.Cast<object>().ToList())
+            {
+                if (nation == null || Convert.ToBoolean(Read(nation, "Player") ?? false) ||
+                    Convert.ToBoolean(Read(nation, "fallen") ?? false) ||
+                    Convert.ToBoolean(Read(nation, "outlaw") ?? false))
+                    continue;
+
+                MigrateExistingNationResearch(nation);
+                SynchronizeNationAircraftCore(nation, world);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Could not synchronize initial faction air forces: " + ex);
+        }
+    }
+
+    private static void SynchronizeNationAircraft(object nation, object world)
+    {
+        if (nation == null || Convert.ToBoolean(Read(nation, "Player") ?? false)) return;
+        MigrateExistingNationResearch(nation);
+        EnforceFactionResearchRequirements(nation, world);
+        SynchronizeNationAircraftCore(nation, world);
+    }
+
+    private static Dictionary<string, string> NativeAircraftResearch()
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            var aircraft = FindType("HOR.Aircraft");
+            var roles = GetStaticMember(aircraft, "Roles") as IEnumerable;
+            if (roles != null)
+            {
+                foreach (object role in roles)
+                {
+                    if (role == null || aircraftKeyOf == null) continue;
+                    int roleIndex = Convert.ToInt32(role);
+                    string key = Convert.ToString(aircraftKeyOf.Invoke(null, new[] { role }));
+                    if (string.IsNullOrEmpty(key)) continue;
+                    result[key] = roleIndex >= 2 ? "HOR_StrategicBombing" : "HOR_MilitaryAviation";
+                }
+            }
+            else
+            {
+                // HoR 1.7 PlaneRole order: Fighter, CAS, Bomber.
+                for (int roleIndex = 0; roleIndex < 3; roleIndex++)
+                {
+                    object role = Enum.ToObject(roleType, roleIndex);
+                    string key = Convert.ToString(aircraftKeyOf.Invoke(null, new[] { role }));
+                    if (!string.IsNullOrEmpty(key))
+                        result[key] = roleIndex >= 2 ? "HOR_StrategicBombing" : "HOR_MilitaryAviation";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Could not read HoR native aircraft keys: " + ex.Message);
+        }
+        return result;
+    }
+
+    private static string AircraftResearch(string key)
+    {
+        if (string.IsNullOrEmpty(key)) return null;
+        PlaneInfo custom = Info(key);
+        if (custom != null) return custom.Research;
+        var native = NativeAircraftResearch();
+        return native.TryGetValue(key, out string research) ? research : null;
+    }
+
+    private static void SynchronizeNationAircraftCore(object nation, object world)
+    {
+        if (nation == null || world == null) return;
+
+        try
+        {
+            int nationId = Convert.ToInt32(Read(nation, "Id"));
+            var stock = Read(nation, "stock") as IDictionary;
+            if (stock != null)
+            {
+                foreach (string key in stock.Keys.Cast<object>().Select(x => Convert.ToString(x)).Where(x => !string.IsNullOrEmpty(x)).ToList())
+                {
+                    string research = AircraftResearch(key);
+                    if (research != null && !NationKnows(nation, research))
+                        stock.Remove(key);
+                }
+            }
+
+            var wings = Read(world, "airWings") as IList;
+            if (wings != null)
+            {
+                foreach (object wing in wings.Cast<object>().ToList())
+                {
+                    if (Convert.ToInt32(Read(wing, "nation")) != nationId) continue;
+                    var planes = Read(wing, "planes") as IDictionary;
+                    if (planes == null) continue;
+
+                    foreach (string key in planes.Keys.Cast<object>().Select(x => Convert.ToString(x)).Where(x => !string.IsNullOrEmpty(x)).ToList())
+                    {
+                        string research = AircraftResearch(key);
+                        if (research != null && !NationKnows(nation, research))
+                            planes.Remove(key);
+                    }
+
+                    if (planes.Count == 0)
+                        wings.Remove(wing);
+                }
+            }
+
+            if (NationKnows(nation, "VVE_CombatVehicles"))
+            {
+                GrantInitialWarbirdsIfReady(nation, world);
+                EnsureInitialWarbirdWing(world, nation);
+            }
+
+            var air = FindType("HOR.Air");
+            air?.GetMethod("Invalidate", StaticFlags)?.Invoke(null, null);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Could not filter aircraft for " + Convert.ToString(Read(nation, "Name")) + ": " + ex);
+        }
+    }
+
+    private static void EnsureInitialWarbirdWing(object world, object nation)
+    {
+        if (world == null || nation == null ||
+            !NationKnows(nation, "VVE_CombatVehicles") ||
+            CountInWings(world, nation, "VVE_Warbird") > 0)
+            return;
+
+        int stock = Stock(nation, "VVE_Warbird");
+        if (stock <= 0) return;
+
+        var provinces = Read(world, "provinces") as IEnumerable;
+        int nationId = Convert.ToInt32(Read(nation, "Id"));
+        object field = provinces?.Cast<object>().FirstOrDefault(p =>
+            Convert.ToInt32(Read(p, "controller") ?? -1) == nationId &&
+            Convert.ToInt32(Read(p, "air") ?? 0) > 0);
+
+        if (field == null)
+        {
+            var pMethod = FindMethod(world.GetType(), "P", 1);
+            object capital = pMethod?.Invoke(world, new[] { Read(nation, "capital") });
+            if (capital != null && Convert.ToInt32(Read(capital, "controller") ?? -1) == nationId)
+            {
+                if (Convert.ToInt32(Read(capital, "air") ?? 0) <= 0)
+                    Write(capital, "air", 1);
+                field = capital;
+            }
+        }
+        if (field == null) return;
+
+        var air = FindType("HOR.Air");
+        var aircraft = FindType("HOR.Aircraft");
+        var wingType = FindType("HOR.AirWing");
+        var capacityMethod = FindMethod(air, "Capacity", 1);
+        var assignedMethod = FindMethod(air, "Assigned", 2);
+        var missionMethod = FindMethod(aircraft, "Mission", 1);
+        if (wingType == null || capacityMethod == null || assignedMethod == null || missionMethod == null)
+            return;
+
+        int assigned = Convert.ToInt32(assignedMethod.Invoke(null, new[] { world, field }));
+        int free = Convert.ToInt32(capacityMethod.Invoke(null, new[] { field })) - assigned;
+        int take = Math.Min(Math.Min(stock, 5), Math.Max(0, free));
+        if (take <= 0) return;
+
+        object role = Enum.ToObject(roleType, 0); // Warbird is a fighter.
+        object wing = Activator.CreateInstance(wingType);
+        int nextId = Convert.ToInt32(Read(world, "nextId"));
+        Write(world, "nextId", nextId + 1);
+        Write(wing, "id", nextId);
+        Write(wing, "nation", nationId);
+        Write(wing, "airbase", Convert.ToInt32(Read(field, "id")));
+        Write(wing, "region", -1);
+        Write(wing, "size", 24);
+        Write(wing, "role", role);
+        Write(wing, "mission", missionMethod.Invoke(null, new[] { role }));
+        Write(wing, "name", "Боевая птица авиакрыло");
+        Write(wing, "planes", new Dictionary<string, int> { ["VVE_Warbird"] = take });
+
+        var list = Read(world, "airWings") as IList;
+        list?.Add(wing);
+        AddStock(nation, "VVE_Warbird", -take);
+        air?.GetMethod("Invalidate", StaticFlags)?.Invoke(null, null);
+        Log.Message("[VVE Air Wings] Added " + take + " starting Warbird(s) to " + Convert.ToString(Read(nation, "Name")) + ".");
     }
 
     private static void EnforceFactionResearchRequirements(object nation, object world)
