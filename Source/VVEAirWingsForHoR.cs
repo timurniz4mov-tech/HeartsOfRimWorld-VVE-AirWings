@@ -24,6 +24,9 @@ public sealed class VVEAirWingsMod : Mod
     private static readonly ConditionalWeakTable<object, BattlePlaneRuntime> BattlePlaneModels = new();
     private static readonly ConditionalWeakTable<object, object> AppliedBattleFlights = new();
     private static readonly ConditionalWeakTable<object, BattlePlaneRuntime> FlightBattleModels = new();
+    private static readonly ConditionalWeakTable<object, BombRunState> BombRunModels = new();
+    [ThreadStatic] private static PlaneInfo activeStepInfo;
+    [ThreadStatic] private static PlaneInfo previousStepInfo;
 
     private sealed class PlaneInfo
     {
@@ -43,7 +46,7 @@ public sealed class VVEAirWingsMod : Mod
     // Hearts of RimWorld's VehicleIntegration in Production > Vehicles.
     private static readonly PlaneInfo[] Planes =
     {
-        new() { Key="VVE_Warbird", Name="Боевая птица", RoleName="Истребитель", Texture="Things/Vehicles/Tier2/Tier2_Warplane/Tier2_Warplane_north", Role=0, Range=18f, Power=0.90f, Research="VVE_CombatVehicles", Job="Воздушное превосходство; бой с вражескими самолётами." },
+        new() { Key="VVE_Warbird", Name="Боевая птица", RoleName="Истребитель", Texture="Things/Vehicles/Tier2/Tier2_Warplane/Tier2_Warplane_north", Role=0, Range=18f, Power=0.70f, Research="VVE_CombatVehicles", Job="Воздушное превосходство; бой с вражескими самолётами." },
         new() { Key="VVE_Smuggler", Name="Контрабандист", RoleName="Лёгкий штурмовик", Texture="Things/Vehicles/Tier2/Tier2_Airplane/Tier2_Airplane_north", Role=1, Range=13f, Power=0.72f, CooldownTicks=120, Research="VVE_AerialVehicles", Job="Лёгкий бомбовый удар; нагрузка меньше A-20." },
         new() { Key="VVE_Mosquito", Name="Комар", RoleName="Штурмовик", Texture="Things/Vehicles/Tier2/Tier2_Helicopter/Tier2_Helicopter_north", Role=1, Range=15f, Power=0.98f, CooldownTicks=90, Research="VVE_AerialVehicles", Job="Удар сильнее, чем у Контрабандиста." },
         new() { Key="VVE_Louie", Name="Луи", RoleName="Тяжёлый штурмовик", Texture="Things/Vehicles/Tier3/Tier3_TransportHelicopter/Tier3_TransportHelicopter_north", Role=1, Range=17f, Power=1.24f, CooldownTicks=72, Research="VVE_Louie", Job="Тяжёлые бомбовые удары по наземным войскам." },
@@ -115,6 +118,9 @@ public sealed class VVEAirWingsMod : Mod
             PatchPostfixAny(harmony, airBattle, "Sync", nameof(AirBattleSyncPostfix), 3);
             PatchPostfixAny(harmony, airBattle, "Sortie", nameof(AirBattleSortiePostfix), 2);
             PatchPrefixAny(harmony, airShow, "Guns", nameof(WarbirdGunsPrefix), 2, typeof(void));
+            PatchPrefixAny(harmony, airShow, "Step", nameof(AirShowStepPrefix), 2, typeof(void));
+            PatchPostfixAny(harmony, airShow, "Step", nameof(AirShowStepPostfix), 2);
+            PatchPrefixAny(harmony, airShow, "Boom", nameof(AirShowBoomPrefix), 8, typeof(void));
 
             Log.Message("[VVE Air Wings] Installed. VVE aircraft use the native Vehicle production category; HoR's original F-45, A-20 and B-6 roles are unchanged.");
         }
@@ -537,6 +543,16 @@ public sealed class VVEAirWingsMod : Mod
         public int CooldownTicks;
     }
 
+    private sealed class BombRunState
+    {
+        public PlaneInfo Info;
+        public int CooldownTicks;
+        public float CruiseSpeed;
+        public int LastDropIndex;
+        public int NextBombTick;
+        public bool Paused;
+    }
+
     private static void PatchPostfixAny(Harmony harmony, Type type, string name, string patchName, int parameterCount)
     {
         if (type == null) { Log.Warning("[VVE Air Wings] HoR battle type missing for " + name); return; }
@@ -777,74 +793,60 @@ public sealed class VVEAirWingsMod : Mod
             object show = __args[0];
             int now = Convert.ToInt32(__args[1]);
             var flights = Read(show, "flights") as IEnumerable;
+            if (flights == null) return;
 
-            // Sortie assigns flight.plane only after AirShow.Attack has returned.
-            // This is the first safe point to bind the exact plane in the wing to
-            // the visual flight and replace HoR's default 900-tick cooldown.
-            if (flights != null)
+            // Keep HoR's native side.next spacing (7–12 seconds). Only change the
+            // assigned model, its plane rearm timer and the individual bomb release.
+            foreach (var flight in flights)
             {
-                foreach (var flight in flights)
+                if (flight == null || AppliedBattleFlights.TryGetValue(flight, out _)) continue;
+                object plane = Read(flight, "plane");
+                if (plane == null || !BattlePlaneModels.TryGetValue(plane, out var runtime) ||
+                    runtime?.Info == null) continue;
+
+                PlaneInfo info = runtime.Info;
+                object look = GetVvePlaneLook(info);
+                if (look != null) Write(flight, "look", look);
+
+                FlightBattleModels.Remove(flight);
+                FlightBattleModels.Add(flight, runtime);
+
+                // Warbird and Smuggler cruise a little slower. Warbird also gets
+                // fewer strafing impacts. The native fighter/A-20/B-6 are untouched.
+                if (info.Key == "VVE_Warbird" || info.Key == "VVE_Smuggler")
+                    Write(flight, "speed", Convert.ToSingle(Read(flight, "speed")) * 0.93f);
+
+                if (info.Key == "VVE_Warbird")
+                    ReduceWarbirdStrafe(flight);
+
+                // Re-arm this particular strategic aircraft after its requested
+                // interval. The original air-side queue remains at its native pace.
+                Write(plane, "ready", now + runtime.CooldownTicks);
+
+                int kind = Convert.ToInt32(Read(flight, "kind"));
+                if ((kind == 1 || kind == 2) && info.CooldownTicks < 900)
                 {
-                    if (flight == null || AppliedBattleFlights.TryGetValue(flight, out _)) continue;
-                    object plane = Read(flight, "plane");
-                    if (plane == null || !BattlePlaneModels.TryGetValue(plane, out var runtime) ||
-                        runtime?.Info == null) continue;
-
-                    object look = GetVvePlaneLook(runtime.Info);
-                    if (look != null) Write(flight, "look", look);
-
-                    FlightBattleModels.Remove(flight);
-                    FlightBattleModels.Add(flight, runtime);
-                    Write(plane, "ready", now + runtime.CooldownTicks);
-
-                    SetAirSideNext(show, Convert.ToInt32(Read(flight, "nation")),
-                        Convert.ToBoolean(Read(flight, "mineSide")), now + 60);
-                    AppliedBattleFlights.Add(flight, new object());
+                    BombRunModels.Remove(flight);
+                    BombRunModels.Add(flight, new BombRunState
+                    {
+                        Info = info,
+                        CooldownTicks = info.CooldownTicks,
+                        CruiseSpeed = Convert.ToSingle(Read(flight, "speed")),
+                        LastDropIndex = Convert.ToInt32(Read(flight, "next"))
+                    });
                 }
-            }
 
-            // The side-wide HoR gap is separate from each plane's rearm timer.
-            // Shorten it only on sides that actually contain a VVE aircraft; the
-            // native plane.ready timer still keeps F-45/A-20/B-6 on their 15 s cycle.
-            var sides = Read(show, "sides") as IEnumerable;
-            if (sides != null)
-            {
-                foreach (var side in sides)
-                {
-                    var planes = Read(side, "planes") as IEnumerable;
-                    if (planes == null) continue;
-                    bool hasVve = planes.Cast<object>().Any(p =>
-                        p != null && BattlePlaneModels.TryGetValue(p, out var model) && model?.Info != null);
-                    if (!hasVve) continue;
-
-                    int next = Convert.ToInt32(Read(side, "next"));
-                    if (next > now + 60)
-                        Write(side, "next", now + 60);
-                }
+                AppliedBattleFlights.Add(flight, new object());
             }
         }
         catch (Exception ex)
         {
-            Log.Warning("[VVE Air Wings] Model-specific sortie cooldown failed: " + ex);
+            Log.Warning("[VVE Air Wings] Assigning VVE model and sortie timing failed: " + ex);
         }
     }
 
-    private static void SetAirSideNext(object show, int nation, bool mineSide, int nextTick)
-    {
-        var sides = Read(show, "sides") as IEnumerable;
-        if (sides == null) return;
-        foreach (var side in sides)
-        {
-            if (side == null) continue;
-            if (Convert.ToInt32(Read(side, "nation")) != nation) continue;
-            if (Convert.ToBoolean(Read(side, "mineSide")) != mineSide) continue;
-            Write(side, "next", nextTick);
-            return;
-        }
-    }
-
-    // AirShow.Guns is the dogfight-only gun loop. Skip one in ten calls
-    // for Warbird flights to make its cannon fire about 10% lighter.
+    // AirShow.Guns is the dogfight-only gun loop. Skip three of every ten
+    // gun ticks for Warbird flights to reduce cannon output by about 30%.
     private static bool WarbirdGunsPrefix(object __0, int __1)
     {
         try
@@ -853,7 +855,7 @@ public sealed class VVEAirWingsMod : Mod
                 FlightBattleModels.TryGetValue(__0, out var runtime) &&
                 runtime.Info?.Key == "VVE_Warbird")
             {
-                return (__1 % 10) != 0;
+                return (__1 % 10) >= 3;
             }
         }
         catch (Exception ex)
@@ -863,11 +865,81 @@ public sealed class VVEAirWingsMod : Mod
         return true;
     }
 
+    // Bombing drops in native HoR are emitted in a while-loop as soon as the
+    // plane crosses all drop points. Pause the aircraft after each single drop
+    // so the next bomb is released only after that model's configured interval.
+    private static void AirShowStepPrefix(object __instance, object __0, int __1)
+    {
+        previousStepInfo = activeStepInfo;
+        activeStepInfo = null;
+
+        if (__0 == null) return;
+        if (FlightBattleModels.TryGetValue(__0, out var flightModel))
+            activeStepInfo = flightModel.Info;
+
+        if (!BombRunModels.TryGetValue(__0, out var state)) return;
+
+        state.LastDropIndex = Convert.ToInt32(Read(__0, "next"));
+        if (Convert.ToInt32(Read(__0, "hitAt")) >= 0)
+        {
+            BombRunModels.Remove(__0);
+            return;
+        }
+
+        if (state.Paused)
+        {
+            if (__1 < state.NextBombTick)
+            {
+                Write(__0, "speed", 0f);
+            }
+            else
+            {
+                state.Paused = false;
+                Write(__0, "speed", state.CruiseSpeed);
+            }
+        }
+    }
+
+    private static void AirShowStepPostfix(object __instance, object __0, int __1)
+    {
+        try
+        {
+            if (__0 != null && BombRunModels.TryGetValue(__0, out var state))
+            {
+                int currentNext = Convert.ToInt32(Read(__0, "next"));
+                if (currentNext > state.LastDropIndex)
+                {
+                    state.Paused = true;
+                    state.NextBombTick = __1 + state.CooldownTicks;
+                    Write(__0, "speed", 0f);
+                }
+                state.LastDropIndex = currentNext;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Bomb release timer skipped: " + ex.Message);
+        }
+        finally
+        {
+            activeStepInfo = previousStepInfo;
+            previousStepInfo = null;
+        }
+    }
+
+    // Make the combat feed show the actual aircraft model instead of the generic
+    // HoR role label (F-45/A-20/B-6).
+    private static void AirShowBoomPrefix(object __instance, ref string __5)
+    {
+        if (activeStepInfo != null)
+            __5 = activeStepInfo.Name;
+    }
+
     private static void ReduceWarbirdStrafe(object flight)
     {
         var drops = Read(flight, "drops") as IList;
         if (drops == null || drops.Count < 10) return;
-        int targetCount = Math.Max(1, Mathf.RoundToInt(drops.Count * 0.90f));
+        int targetCount = Math.Max(1, Mathf.RoundToInt(drops.Count * 0.70f));
         while (drops.Count > targetCount) drops.RemoveAt(drops.Count - 1);
     }
 
