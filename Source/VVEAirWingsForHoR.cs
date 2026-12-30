@@ -42,7 +42,7 @@ public sealed class VVEAirWingsMod : Mod
     // Hearts of RimWorld's VehicleIntegration in Production > Vehicles.
     private static readonly PlaneInfo[] Planes =
     {
-        new() { Key="VVE_Warbird", Name="Боевая птица", RoleName="Истребитель", Texture="Things/Vehicles/Tier2/Tier2_Warplane/Tier2_Warplane_north", Role=0, Range=18f, Power=0.92f, Research="VVE_CombatVehicles", Job="Воздушное превосходство; бой с вражескими самолётами." },
+        new() { Key="VVE_Warbird", Name="Боевая птица", RoleName="Истребитель", Texture="Things/Vehicles/Tier2/Tier2_Warplane/Tier2_Warplane_north", Role=0, Range=18f, Power=0.90f, Research="VVE_CombatVehicles", Job="Воздушное превосходство; бой с вражескими самолётами." },
         new() { Key="VVE_Smuggler", Name="Контрабандист", RoleName="Лёгкий штурмовик", Texture="Things/Vehicles/Tier2/Tier2_Airplane/Tier2_Airplane_north", Role=1, Range=13f, Power=0.72f, CooldownTicks=120, Research="VVE_AerialVehicles", Job="Лёгкий бомбовый удар; нагрузка меньше A-20." },
         new() { Key="VVE_Mosquito", Name="Комар", RoleName="Штурмовик", Texture="Things/Vehicles/Tier2/Tier2_Helicopter/Tier2_Helicopter_north", Role=1, Range=15f, Power=0.98f, CooldownTicks=90, Research="VVE_AerialVehicles", Job="Удар сильнее, чем у Контрабандиста." },
         new() { Key="VVE_Louie", Name="Луи", RoleName="Тяжёлый штурмовик", Texture="Things/Vehicles/Tier3/Tier3_TransportHelicopter/Tier3_TransportHelicopter_north", Role=1, Range=17f, Power=1.24f, CooldownTicks=72, Research="VVE_Louie", Job="Тяжёлые бомбовые удары по наземным войскам." },
@@ -668,17 +668,36 @@ public sealed class VVEAirWingsMod : Mod
             {
                 if (flight == null || AppliedBattleFlights.TryGetValue(flight, out _)) continue;
                 object plane = Read(flight, "plane");
-                if (plane == null || !BattlePlaneModels.TryGetValue(plane, out var runtime)) continue;
+                BattlePlaneRuntime runtime = null;
 
-                if (runtime.Info != null)
+                if (plane != null)
+                    BattlePlaneModels.TryGetValue(plane, out runtime);
+                else
+                {
+                    // HoR's dogfight flights have no AirBattle.Plane link. Resolve the
+                    // actual VVE fighter from the nation's fighter wings for this region.
+                    object world = GetStaticMember(FindType("HOR.HWorld"), "W");
+                    int nation = Convert.ToInt32(Read(flight, "nation"));
+                    int region = Convert.ToInt32(Read(flight, "region"));
+                    int role = Convert.ToInt32(Read(flight, "role"));
+                    string key = PickBattleAircraft(world, nation, region, role);
+                    var info = Info(key);
+                    if (info != null)
+                        runtime = new BattlePlaneRuntime { Info = info, CooldownTicks = info.CooldownTicks };
+                }
+
+                if (runtime?.Info != null)
                 {
                     object look = BuildVvePlaneLook(runtime.Info);
                     if (look != null) Write(flight, "look", look);
 
-                    // Warbird's strafing burst is reduced by 10%; native F-45 is untouched.
+                    // Reduce the Warbird's ground strafe burst slightly; its strategic
+                    // power factor is also 10% below a standard HoR fighter.
                     if (runtime.Info.Key == "VVE_Warbird")
                         ReduceWarbirdStrafe(flight);
-                    Write(plane, "ready", now + runtime.CooldownTicks);
+
+                    if (plane != null)
+                        Write(plane, "ready", now + runtime.CooldownTicks);
                 }
 
                 AppliedBattleFlights.Add(flight, new object());
@@ -740,7 +759,7 @@ public sealed class VVEAirWingsMod : Mod
             Write(look, "h", height);
             Write(look, "vve", true);
             Write(look, "plain", false);
-            Write(look, "chopper", info.Key == "VVE_Mosquito" || info.Key == "VVE_Louie" || info.Key == "VVE_Cherokee");
+            Write(look, "chopper", false); // The VVE north texture already represents the vehicle; avoid HoR generic rotor overlay.
             Write(look, "def", def);
             return look;
         }
