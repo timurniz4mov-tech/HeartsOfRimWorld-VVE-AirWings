@@ -104,6 +104,10 @@ public sealed class VVEAirWingsMod : Mod
             PatchPostfix(harmony, air, "Power", nameof(AirPowerPostfix), 1, typeof(float));
             // HoR seeds map aircraft independently of the faction research tree.
             // Filter these startup wings/stocks after Air.Day has completed Setup/Boost.
+            // Gate native HoR planes at their source and also clean both fresh setup
+            // and existing saves. The old Day-only cleanup allowed the stock planes
+            // to be created by Setup and by the AI before the first tick completed.
+            PatchPostfix(harmony, air, "Setup", nameof(AirSetupPostfix), 1, typeof(void));
             PatchPostfix(harmony, air, "Day", nameof(AirDayPostfix), 1, typeof(void));
 
             var airfieldView = FindMethod(nationTab, "AirfieldView", 4);
@@ -192,6 +196,20 @@ public sealed class VVEAirWingsMod : Mod
             if (startKnownResearch != null)
                 harmony.Patch(startKnownResearch, postfix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(FactionStartKnownPostfix), StaticFlags)));
             else Log.Error("[VVE Air Wings] HOR.FactionRules.StartKnown(string, TechLevel) was not found.");
+
+            // HoR's native F-45/A-20/B-6 are admitted by faction tech-level rules,
+            // not by Nation.known. Override that decision for aircraft keys so the
+            // AI cannot regenerate modern planes until it has researched aviation.
+            var factionAllows = factionRules?.GetMethods(AnyFlags).FirstOrDefault(m =>
+            {
+                var p = m.GetParameters();
+                return m.Name == "Allows" && m.IsStatic && m.ReturnType == typeof(bool) &&
+                       p.Length == 2 && p[0].ParameterType.Name == "Nation" &&
+                       p[1].ParameterType == typeof(string);
+            });
+            if (factionAllows != null)
+                harmony.Patch(factionAllows, prefix: new HarmonyMethod(typeof(VVEAirWingsMod).GetMethod(nameof(FactionAllowsPrefix), StaticFlags)));
+            else Log.Warning("[VVE Air Wings] HOR.FactionRules.Allows(Nation, string) was not found; aircraft cleanup remains active, but HoR may try to regenerate native planes.");
 
             // Existing saves may already have seeded factions using the old defaults.
             // Migrate each live Nation once, then enforce the two aviation prerequisites
@@ -1218,12 +1236,21 @@ public sealed class VVEAirWingsMod : Mod
         return true;
     }
 
-    // HoR's Air.Setup gives default Fighter/CAS/Bomber wings to all factions
-    // at Industrial tech, without checking HOR_MilitaryAviation. That is why a
-    // faction can show only Basic Vehicles in its research tree and still have
-    // F-45/A-20 icons on the world map. Reconcile the actual stock and wings
-    // against the research list after each air tick and after research changes.
+    // HoR's Air.Setup gives default Fighter/CAS/Bomber wings to AI factions based
+    // on faction tech level. In the previous version we only removed them after
+    // Air.Day, so they could already appear on a fresh world-map screen and could
+    // be re-created every day by AiDay. Filter immediately after Setup and Day.
+    private static void AirSetupPostfix(object[] __args)
+    {
+        SynchronizeAllFactionAircraft(__args, "initial setup");
+    }
+
     private static void AirDayPostfix(object[] __args)
+    {
+        SynchronizeAllFactionAircraft(__args, "daily air update");
+    }
+
+    private static void SynchronizeAllFactionAircraft(object[] __args, string reason)
     {
         try
         {
@@ -1239,13 +1266,63 @@ public sealed class VVEAirWingsMod : Mod
                     continue;
 
                 MigrateExistingNationResearch(nation);
+                EnforceFactionResearchRequirements(nation, world);
                 SynchronizeNationAircraftCore(nation, world);
+            }
+            Log.Message("[VVE Air Wings] Synchronized AI aircraft after " + reason + ".");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Could not synchronize faction air forces after " + reason + ": " + ex);
+        }
+    }
+
+    // This is the decisive prevention hook: HoR calls FactionRules.Allows while
+    // seeding and replenishing its native planes. Research eligibility must be
+    // checked here, not only by deleting planes after they have already spawned.
+    private static bool FactionAllowsPrefix(object[] __args, ref bool __result)
+    {
+        try
+        {
+            if (__args == null || __args.Length < 2) return true;
+            object nation = __args[0];
+            string key = Convert.ToString(__args[1]);
+            if (nation == null || string.IsNullOrEmpty(key) ||
+                Convert.ToBoolean(Read(nation, "Player") ?? false))
+                return true;
+
+            string requiredResearch = AircraftResearch(key);
+            if (string.IsNullOrEmpty(requiredResearch)) return true;
+
+            bool researched;
+            if (requiredResearch == "HOR_MilitaryAviation")
+            {
+                researched = NationKnows(nation, "TransportPod") &&
+                             NationKnows(nation, "VVE_CombatVehicles") &&
+                             NationKnows(nation, "HOR_MilitaryAviation");
+            }
+            else if (requiredResearch == "HOR_StrategicBombing")
+            {
+                researched = NationKnows(nation, "HOR_MilitaryAviation") &&
+                             NationKnows(nation, "VVE_AerialVehicles") &&
+                             NationKnows(nation, "HOR_StrategicBombing");
+            }
+            else
+            {
+                researched = NationKnows(nation, requiredResearch);
+            }
+
+            if (!researched)
+            {
+                __result = false;
+                return false;
             }
         }
         catch (Exception ex)
         {
-            Log.Warning("[VVE Air Wings] Could not synchronize initial faction air forces: " + ex);
+            Log.Warning("[VVE Air Wings] Could not check aircraft research for a faction: " + ex.Message);
         }
+        return true;
     }
 
     private static void SynchronizeNationAircraft(object nation, object world)
@@ -1296,6 +1373,15 @@ public sealed class VVEAirWingsMod : Mod
     private static string AircraftResearch(string key)
     {
         if (string.IsNullOrEmpty(key)) return null;
+
+        // These are the exact native HoR 1.7 stock keys from HOR.Aircraft.KeyOf.
+        // Explicit matching avoids relying on enum reflection for the three
+        // vanilla aircraft that were still appearing on faction world-map wings.
+        if (key == "HOR_Plane_Fighter" || key == "HOR_Plane_CAS")
+            return "HOR_MilitaryAviation";
+        if (key == "HOR_Plane_Bomber")
+            return "HOR_StrategicBombing";
+
         PlaneInfo custom = Info(key);
         if (custom != null) return custom.Research;
         var native = NativeAircraftResearch();
