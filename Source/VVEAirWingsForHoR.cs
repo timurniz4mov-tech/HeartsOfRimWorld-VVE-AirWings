@@ -19,6 +19,8 @@ public sealed class VVEAirWingsMod : Mod
     private const BindingFlags StaticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
     private static Type roleType;
+    private static VVEAirWingsSettings settings;
+    [ThreadStatic] private static string activeVehicleAAShotKey;
     private static MethodInfo aircraftKeyOf;
     private static MethodInfo aircraftNameOf;
     private static MethodInfo aircraftIconOf;
@@ -33,6 +35,12 @@ public sealed class VVEAirWingsMod : Mod
     private static readonly ConditionalWeakTable<object, BombRunState> BombRunModels = new();
     private static readonly ConditionalWeakTable<object, object> WarbirdGrantIssued = new();
     private static readonly ConditionalWeakTable<object, object> FactionResearchMigrated = new();
+    private static readonly ConditionalWeakTable<object, VehicleAAShooterState> VehicleAAShooterTimers = new();
+
+    private sealed class VehicleAAShooterState
+    {
+        public int NextAttemptTick;
+    }
     // HoR.Air.Setup/Day seeds vanilla F-45/A-20/B-6 wings for every Industrial
     // faction. Normalize those wings against HoR + VVE research after each air tick.
     [ThreadStatic] private static bool suppressFactionDefaultPostfix;
@@ -70,8 +78,37 @@ public sealed class VVEAirWingsMod : Mod
 
     public VVEAirWingsMod(ModContentPack content) : base(content)
     {
+        settings = GetSettings<VVEAirWingsSettings>();
         LongEventHandler.ExecuteWhenFinished(Install);
     }
+
+    public override string SettingsCategory() => "Hearts of RimWorld - VVE Air Wings";
+
+    public override void DoSettingsWindowContents(Rect inRect)
+    {
+        if (settings == null) settings = GetSettings<VVEAirWingsSettings>();
+
+        Listing_Standard listing = new Listing_Standard();
+        listing.Begin(inRect);
+        listing.Label("Настройки фракций и противовоздушной обороны.");
+        listing.CheckboxLabeled(
+            "Оригинальные стартовые технологии фракций",
+            ref settings.useOriginalFactionStartingResearch,
+            "Включает обычный стартовый набор исследований Hearts of RimWorld для компьютерных фракций. Выключено — действуют ограничения стартовых технологий VVE Air Wings версии 1.5.2.2.");
+        listing.Gap(8f);
+        listing.CheckboxLabeled(
+            "ПВО машин «Удар» и «Буря»",
+            ref settings.enableUdarBuryaAA,
+            "Разрешает машинам VVE Tier 3 «Удар» и «Буря» стрелять по самолётам во время боя.");
+        listing.End();
+        settings.Write();
+    }
+
+    private static bool UseOriginalFactionStartingResearch =>
+        settings != null && settings.useOriginalFactionStartingResearch;
+
+    private static bool EnableVehicleAntiAir =>
+        settings == null || settings.enableUdarBuryaAA;
 
     private static void Install()
     {
@@ -221,6 +258,7 @@ public sealed class VVEAirWingsMod : Mod
 
             var airBattle = FindType("HOR.AirBattle");
             var airShow = FindType("HOR.AirShow");
+            PatchPrefixAny(harmony, air, "LosePlane", nameof(VehicleAALosePlanePrefix), 4, typeof(void));
             PatchPostfixAny(harmony, airShow, "Make", nameof(AirShowMakePostfix), 5);
             PatchPostfixAny(harmony, airShow, "Strike", nameof(AirShowStrikePostfix), 9);
             PatchPostfixAny(harmony, airBattle, "Sync", nameof(AirBattleSyncPostfix), 3);
@@ -284,6 +322,7 @@ public sealed class VVEAirWingsMod : Mod
     {
         try
         {
+            if (UseOriginalFactionStartingResearch) return true;
             if (__args == null || __args.Length < 2) return true;
             object nation = __args[0];
             object wing = __args[1];
@@ -967,7 +1006,10 @@ public sealed class VVEAirWingsMod : Mod
                 !Convert.ToBoolean(Read(nation, "techSeeded") ?? false))
                 return;
 
-            ApplyStartingResearchProfile(nation);
+            if (UseOriginalFactionStartingResearch)
+                RestoreOriginalStartingResearch(nation);
+            else
+                ApplyStartingResearchProfile(nation);
             EnforceFactionResearchRequirements(nation, __args[0]);
             SynchronizeNationAircraftCore(nation, __args[0]);
         }
@@ -1037,7 +1079,7 @@ public sealed class VVEAirWingsMod : Mod
 
     private static void FactionDefaultPostfix(object[] __args, HashSet<ResearchProjectDef> __result)
     {
-        if (__result == null || suppressFactionDefaultPostfix) return;
+        if (__result == null || suppressFactionDefaultPostfix || UseOriginalFactionStartingResearch) return;
         try
         {
             int rawLevel = (__args != null && __args.Length > 0) ? Convert.ToInt32(__args[0]) : 4;
@@ -1078,6 +1120,7 @@ public sealed class VVEAirWingsMod : Mod
     private static void FactionStartKnownPostfix(object[] __args, HashSet<ResearchProjectDef> __result)
     {
         if (__result == null || __args == null || __args.Length < 2 ||
+            UseOriginalFactionStartingResearch ||
             string.Equals(Convert.ToString(__args[0]), "player", StringComparison.Ordinal))
             return;
         try
@@ -1145,6 +1188,45 @@ public sealed class VVEAirWingsMod : Mod
         return names;
     }
 
+    private static void RestoreOriginalStartingResearch(object nation)
+    {
+        if (nation == null) return;
+        try
+        {
+            var rules = FindType("HOR.FactionRules");
+            var method = rules?.GetMethods(AnyFlags).FirstOrDefault(m =>
+            {
+                var p = m.GetParameters();
+                return m.Name == "StartKnown" && m.IsStatic && p.Length == 1 &&
+                       p[0].ParameterType.Name == "Nation";
+            });
+            if (method == null)
+            {
+                Log.Warning("[VVE Air Wings] Could not find HoR FactionRules.StartKnown(Nation); original faction starting research was not restored.");
+                return;
+            }
+
+            var projects = method.Invoke(null, new[] { nation }) as IEnumerable;
+            var known = Read(nation, "known") as IList;
+            if (projects == null || known == null) return;
+
+            foreach (object project in projects)
+            {
+                string defName = Convert.ToString(Read(project, "defName"));
+                if (!string.IsNullOrEmpty(defName) && !known.Contains(defName))
+                    known.Add(defName);
+            }
+
+            Write(nation, "knownSet", null);
+            Log.Message("[VVE Air Wings] Restored original Hearts of RimWorld starting research for " +
+                        Convert.ToString(Read(nation, "Name")) + ".");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Restoring original faction starting research failed: " + ex);
+        }
+    }
+
     private static void ApplyStartingResearchProfile(object nation)
     {
         if (nation == null) return;
@@ -1197,7 +1279,10 @@ public sealed class VVEAirWingsMod : Mod
         // Mark before editing, so an exception cannot cause repeated list edits
         // every time HoR checks a technology during a battle or map redraw.
         FactionResearchMigrated.Add(nation, new object());
-        ApplyStartingResearchProfile(nation);
+        if (UseOriginalFactionStartingResearch)
+            RestoreOriginalStartingResearch(nation);
+        else
+            ApplyStartingResearchProfile(nation);
         object world = GetStaticMember(FindType("HOR.HWorld"), "W");
         EnforceFactionResearchRequirements(nation, world);
         SynchronizeNationAircraftCore(nation, world);
@@ -1214,6 +1299,7 @@ public sealed class VVEAirWingsMod : Mod
                 return true;
 
             MigrateExistingNationResearch(nation);
+            if (UseOriginalFactionStartingResearch) return true;
             string name = Convert.ToString(Read(project, "defName"));
 
             if (name == "HOR_MilitaryAviation")
@@ -1394,6 +1480,18 @@ public sealed class VVEAirWingsMod : Mod
 
         try
         {
+            if (UseOriginalFactionStartingResearch)
+            {
+                if (NationKnows(nation, "VVE_CombatVehicles"))
+                {
+                    GrantInitialWarbirdsIfReady(nation, world);
+                    EnsureInitialWarbirdWing(world, nation);
+                }
+                var originalAir = FindType("HOR.Air");
+                originalAir?.GetMethod("Invalidate", StaticFlags)?.Invoke(null, null);
+                return;
+            }
+
             int nationId = Convert.ToInt32(Read(nation, "Id"));
             var stock = Read(nation, "stock") as IDictionary;
             if (stock != null)
@@ -1509,6 +1607,12 @@ public sealed class VVEAirWingsMod : Mod
     private static void EnforceFactionResearchRequirements(object nation, object world)
     {
         if (nation == null) return;
+        if (UseOriginalFactionStartingResearch)
+        {
+            Write(nation, "knownSet", null);
+            GrantInitialWarbirdsIfReady(nation, world);
+            return;
+        }
 
         bool militaryReady = NationKnows(nation, "TransportPod") &&
                              NationKnows(nation, "VVE_CombatVehicles");
@@ -2163,20 +2267,23 @@ public sealed class VVEAirWingsMod : Mod
     // The original HoR Step releases all crossed bombs in the same tick.
     // Queue each VVE impact at its model-specific interval while the aircraft
     // continues moving at 60% speed (55% for Cherokee) during the bomb pass.
-    private static void AirShowStepPrefix(object __instance, object __0, int __1)
+    private static bool AirShowStepPrefix(object __instance, object __0, int __1)
     {
         previousStepInfo = activeStepInfo;
         previousBombState = activeBombState;
         activeStepInfo = null;
         activeBombState = null;
 
-        if (__0 == null) return;
+        if (__0 == null) return true;
 
         if (FlightBattleModels.TryGetValue(__0, out var flightModel))
             activeStepInfo = flightModel.Info;
 
+        if (TryVehicleAntiAirShot(__instance, __0, __1, activeStepInfo))
+            return false;
+
         if (!BombRunModels.TryGetValue(__0, out var state) || state?.Info == null)
-            return;
+            return true;
 
         activeBombState = state;
 
@@ -2185,7 +2292,7 @@ public sealed class VVEAirWingsMod : Mod
         if ((kind != 1 && kind != 2) || drops == null)
         {
             Write(__0, "speed", state.CruiseSpeed);
-            return;
+            return true;
         }
 
         int next = Convert.ToInt32(Read(__0, "next"));
@@ -2202,6 +2309,7 @@ public sealed class VVEAirWingsMod : Mod
         Write(__0, "speed", onBombPass
             ? state.CruiseSpeed * state.Info.BombPassSpeedFactor
             : state.CruiseSpeed);
+        return true;
     }
 
     private static void AirShowStepPostfix(object __instance, object __0, int __1)
