@@ -3,9 +3,9 @@
   <name>Hearts of RimWorld - VVE Air Wings</name>
   <author>Timur</author>
   <packageId>timurniz4mov.heartsofrimworld.vveairwings</packageId>
-  <modVersion>1.5.4</modVersion>
+  <modVersion>1.5.2.1</modVersion>
   <supportedVersions><li>1.7</li></supportedVersions>
-  <description>Integrates VVE aircraft into Hearts of RimWorld. Adds VVE research prerequisites to HoR military aviation: TransportPod remains required and VVE Combat Vehicles is added; strategic bombing still requires Military Aviation and also requires VVE Aerial Vehicles. New Industrial factions start with VVE Basic Vehicles only. Spacer and higher factions start with Basic and Combat Vehicles. Military Aviation and Strategic Bombing are not granted as starting knowledge. When a faction unlocks VVE Combat Vehicles it receives 1–5 Warbirds; HoR's own vehicle production and research rules continue to govern all older and newer vehicles.</description>
+  <description>Integrates VVE aircraft into Hearts of RimWorld. Corrects the actual faction starting-research defaults: Industrial and unspecified-tech factions start with Basic Vehicles only; Spacer factions start with Basic and Combat Vehicles; Ultra factions use the Industrial starting set. Military Aviation is never granted as starting knowledge and requires TransportPod plus Combat Vehicles. Strategic Bombing requires Military Aviation plus Aerial Vehicles. Existing non-player factions are migrated once when HoR checks their research. Factions keep older vehicles available after unlocking newer models. When Combat Vehicles is unlocked, eligible factions receive 1–5 Warbirds.</description>
   <modDependencies>
     <li><packageId>brrainz.harmony</packageId><displayName>Harmony</displayName></li>
     <li><packageId>SmashPhil.VehicleFramework</packageId><displayName>Vehicle Framework</displayName></li>
