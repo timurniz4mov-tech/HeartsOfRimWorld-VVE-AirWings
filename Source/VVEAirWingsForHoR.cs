@@ -935,7 +935,7 @@ public sealed class VVEAirWingsMod : Mod
         {
             object nation = __args != null && __args.Length > 1 ? __args[1] : null;
             if (nation != null && !Convert.ToBoolean(Read(nation, "Player") ?? false))
-                GrantInitialWarbirdsIfReady(nation, __args[0]);
+                EnforceFactionResearchRequirements(nation, __args[0]);
         }
         catch (Exception ex)
         {
@@ -961,6 +961,7 @@ public sealed class VVEAirWingsMod : Mod
             if (__args == null || __args.Length < 2 || string.IsNullOrEmpty(__state)) return;
             object nation = __args[1];
             if (nation == null || Convert.ToBoolean(Read(nation, "Player") ?? false)) return;
+            EnforceFactionResearchRequirements(nation, __args[0]);
             if (__state == "VVE_CombatVehicles" && NationKnows(nation, "VVE_CombatVehicles"))
                 GrantInitialWarbirdsIfReady(nation, __args[0]);
         }
@@ -992,6 +993,31 @@ public sealed class VVEAirWingsMod : Mod
 
         // Force HoR to rebuild its cached lookup set after the list changes.
         Write(nation, "knownSet", null);
+    }
+
+    // Also migrate an already-running save on the next HoR research/catch-up
+    // tick. Previously known aviation projects are kept only when their new
+    // prerequisites are already satisfied; unrelated research is never touched.
+    private static void EnforceFactionResearchRequirements(object nation, object world)
+    {
+        int level = NationTechLevel(nation);
+        if (level >= 4)
+            SetNationKnown(nation, "VVE_BasicVehicles", true);
+        if (level >= 5)
+            SetNationKnown(nation, "VVE_CombatVehicles", true);
+
+        bool militaryReady = NationKnows(nation, "TransportPod") &&
+                             NationKnows(nation, "VVE_CombatVehicles");
+        if (NationKnows(nation, "HOR_MilitaryAviation") && !militaryReady)
+            SetNationKnown(nation, "HOR_MilitaryAviation", false);
+
+        bool strategicReady = NationKnows(nation, "HOR_MilitaryAviation") &&
+                              NationKnows(nation, "VVE_AerialVehicles");
+        if (NationKnows(nation, "HOR_StrategicBombing") && !strategicReady)
+            SetNationKnown(nation, "HOR_StrategicBombing", false);
+
+        Write(nation, "knownSet", null);
+        GrantInitialWarbirdsIfReady(nation, world);
     }
 
     private static int NationTechLevel(object nation)
