@@ -2015,9 +2015,8 @@ public sealed class VVEAirWingsMod : Mod
             int kind = Convert.ToInt32(Read(flight, "kind"));
             if (kind == 4) return false; // Already crashing.
 
-            object battlefield = Read(flight, "field");
-            if (battlefield == null) return false;
-
+            // AirShow also creates dogfight/pass flights without a Battlefield
+            // object. They still fly over the same battle map and must be targetable.
             bool mineSide = Convert.ToBoolean(Read(flight, "mineSide") ?? false);
             var sideMethod = FindMethod(show.GetType(), "Side", 1);
             var gunsMethod = FindMethod(show.GetType(), "Guns", 2);
@@ -2060,8 +2059,11 @@ public sealed class VVEAirWingsMod : Mod
                     continue;
 
                 float chance = Rand.Range(minChance, maxChance) / 100f;
-                if (b6DroppingBombs)
-                    chance = Mathf.Min(0.95f, chance + 0.07f); // +7 percentage points during the bomb run.
+                // Only Burya gets the requested +7 percentage points while
+                // the native B-6 is making its bombing run: base 2–5% => 9–12%.
+                // Udar remains at its original 1–5% against B-6.
+                if (burya && b6DroppingBombs)
+                    chance = Mathf.Min(0.95f, chance + 0.07f);
 
                 PlayVehicleAAShot(show, shooter, udar);
                 if (!Rand.Chance(chance)) continue;
@@ -2070,7 +2072,18 @@ public sealed class VVEAirWingsMod : Mod
                 try
                 {
                     activeVehicleAAShotKey = aircraftKey;
-                    gunsMethod.Invoke(show, new object[] { flight, now });
+                    var crashMethod = FindMethod(show.GetType(), "StartCrash", 1);
+                    if (crashMethod == null)
+                    {
+                        Log.Warning("[VVE Air Wings] HoR AirShow.StartCrash(Flight) was not found; anti-air hit could not crash the aircraft.");
+                        continue;
+                    }
+
+                    // This is HoR's own shot-down path: it creates the crash,
+                    // updates the kill feed, records the wing loss and calls
+                    // AirBattle.ShotDown. Guns() is only the aircraft's forward
+                    // machine-gun attack and does not shoot down the aircraft.
+                    crashMethod.Invoke(show, new[] { flight });
                 }
                 finally
                 {
@@ -2078,8 +2091,8 @@ public sealed class VVEAirWingsMod : Mod
                 }
 
                 Log.Message("[VVE Air Wings] " + (udar ? "Udar" : "Burya") +
-                            " shot down " + aircraftKey + " with a " +
-                            (chance * 100f).ToString("0") + "% hit chance.");
+                            " hit " + aircraftKey + " with a " +
+                            (chance * 100f).ToString("0") + "% chance; HoR crash sequence started.");
                 return true;
             }
         }
