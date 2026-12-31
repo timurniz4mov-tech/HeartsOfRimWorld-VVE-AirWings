@@ -2064,7 +2064,7 @@ public sealed class VVEAirWingsMod : Mod
                 if (burya && b6DroppingBombs)
                     chance = Mathf.Min(0.95f, chance + 0.07f);
 
-                PlayVehicleAAShot(show, shooter, udar);
+                PlayVehicleAAShot(show, shooter, udar, flight, now);
                 if (!Rand.Chance(chance)) continue;
 
                 string previousKey = activeVehicleAAShotKey;
@@ -2163,7 +2163,7 @@ public sealed class VVEAirWingsMod : Mod
         }
     }
 
-    private static void PlayVehicleAAShot(object show, object shooter, bool udar)
+    private static void PlayVehicleAAShot(object show, object shooter, bool udar, object flight, int now)
     {
         try
         {
@@ -2180,6 +2180,29 @@ public sealed class VVEAirWingsMod : Mod
         catch (Exception ex)
         {
             Log.Warning("[VVE Air Wings] Could not play Udar/Burya anti-air sound: " + ex.Message);
+        }
+
+        // Use AirShow's native tracer renderer so the AA shot is visible on the
+        // battle map, not just audible. HoR keeps tracers for four ticks.
+        try
+        {
+            var tracers = Read(show, "tracers") as IList;
+            if (tracers != null && flight != null)
+            {
+                Vector3 from;
+                object drawPos = Read(shooter, "DrawPos");
+                if (drawPos is Vector3 positionVector)
+                    from = positionVector;
+                else
+                    from = ((Thing)shooter).Position.ToVector3Shifted();
+
+                Vector3 to = (Vector3)Read(flight, "pos");
+                tracers.Add(new ValueTuple<Vector3, Vector3, int>(from, to, now));
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("[VVE Air Wings] Could not draw Udar/Burya anti-air tracer: " + ex.Message);
         }
     }
 
