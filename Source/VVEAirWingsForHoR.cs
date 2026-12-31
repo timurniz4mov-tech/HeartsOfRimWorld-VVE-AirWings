@@ -2019,8 +2019,7 @@ public sealed class VVEAirWingsMod : Mod
             // object. They still fly over the same battle map and must be targetable.
             bool mineSide = Convert.ToBoolean(Read(flight, "mineSide") ?? false);
             var sideMethod = FindMethod(show.GetType(), "Side", 1);
-            var gunsMethod = FindMethod(show.GetType(), "Guns", 2);
-            if (sideMethod == null || gunsMethod == null) return false;
+            if (sideMethod == null) return false;
 
             var defenders = sideMethod.Invoke(show, new object[] { !mineSide }) as IEnumerable;
             if (defenders == null) return false;
